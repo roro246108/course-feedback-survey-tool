@@ -1,0 +1,60 @@
+# Floci - local AWS emulator for the Course Feedback Survey Tool.
+#
+# NOTE: the Docker Compose file supplied for the course labs was not present
+# in this repository or on this machine when this file was written. This
+# configuration follows Floci's official documentation (image floci/floci,
+# port 4566, FLOCI_STORAGE_MODE persistence under /app/data, Docker socket
+# for Lambda, init hooks under /etc/floci/init). If your lab file differs,
+# merge its settings here and keep its persistent storage settings.
+#
+#   docker compose -f infrastructure/floci/docker-compose.yml up -d
+#   Dashboard: http://localhost:4566/_floci/ui
+#
+# Floci emulates AWS locally only. Nothing here talks to real AWS.
+
+name: course-feedback-floci
+
+services:
+  floci:
+    # latest-compat bundles the AWS CLI, which the init hook below uses.
+    image: floci/floci:latest-compat
+    container_name: floci
+    # Lambda functions run as sibling containers via the Docker socket.
+    user: root
+    ports:
+      - "4566:4566"
+    environment:
+      FLOCI_DEFAULT_REGION: us-east-1
+      FLOCI_DEFAULT_ACCOUNT_ID: "000000000000"
+      # Persistent storage: every change is written synchronously to
+      # /app/data (named volume below), so resources survive restarts and
+      # "docker compose down && up". Use "hybrid" for faster, async flushes.
+      FLOCI_STORAGE_MODE: persistent
+      FLOCI_STORAGE_PERSISTENT_PATH: /app/data
+      # Lambda: Docker executor; containers join this Compose network, so
+      # functions reach Floci at http://floci:4566 (AWS_ENDPOINT_URL).
+      FLOCI_SERVICES_LAMBDA_EXECUTOR: docker
+      FLOCI_SERVICES_LAMBDA_CONTAINER_IDLE_TIMEOUT_SECONDS: "300"
+      # Cold starts load the AWS SDK and connect to Neon; allow more than 10 s.
+      FLOCI_SERVICES_LAMBDA_INIT_TIMEOUT_SECONDS: "30"
+      FLOCI_INIT_HOOKS_TIMEOUT_SECONDS: "120"
+      # Reject unsigned S3 requests so private report objects are reachable
+      # only with credentials or a presigned URL (Floci default: allow all).
+      FLOCI_SERVICES_S3_ENFORCE_AUTH: "true"
+    volumes:
+      - floci-data:/app/data
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Creates buckets, queues, the event bus, IAM roles and log groups
+      # once the API is ready (idempotent).
+      - ./init/ready.d:/etc/floci/init/ready.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "aws --endpoint-url http://localhost:4566 sts get-caller-identity >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
+volumes:
+  floci-data:
+    name: course-feedback-floci-data

@@ -73,9 +73,12 @@ const parseSecret = (secretString) => {
 const isMissing = (value) =>
     typeof value !== 'string' || value.trim() === '';
 
+// allowedKeys: the secret keys this Lambda may copy into process.env.
+// Defaults to the Survey Management / Survey Reminder keys.
 const createRuntimeConfigLoader = ({
     env = process.env,
-    secretsClientFactory = defaultSecretsClientFactory
+    secretsClientFactory = defaultSecretsClientFactory,
+    allowedKeys = ALLOWED_SECRET_KEYS
 } = {}) => {
     let loadPromise = null;
 
@@ -98,7 +101,7 @@ const createRuntimeConfigLoader = ({
 
             const secret = parseSecret(secretString);
 
-            for (const key of ALLOWED_SECRET_KEYS) {
+            for (const key of allowedKeys) {
                 if (isMissing(env[key]) && !isMissing(secret[key])) {
                     env[key] = secret[key];
                     loadedKeys.push(key);

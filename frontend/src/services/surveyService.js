@@ -2,11 +2,10 @@
 
 import { resolveSurveyManagementApiBase } from "../config/surveyManagementApi";
 
-// Uses API Gateway when configured; otherwise falls back to Express.
-const API_BASE_URL = resolveSurveyManagementApiBase(
-  import.meta.env.VITE_API_BASE_URL ||
-    `${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api`
-);
+import { API_BASE_URL as DEFAULT_API_BASE_URL } from "../config/api";
+
+// Shared API origin unless VITE_SURVEY_MANAGEMENT_API_URL overrides it.
+const API_BASE_URL = resolveSurveyManagementApiBase(DEFAULT_API_BASE_URL);
 
 const SURVEYS_URL = `${API_BASE_URL}/surveys`;
 

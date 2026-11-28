@@ -2,6 +2,14 @@
 
 Scope: **AnonymousFeedbackLambda only**, meaning its IAM role, secret, function, logs and monitoring. Nothing here creates or changes SurveyManagementLambda, AnalyticsReportingLambda, the EventBridge bus or the HTTP API.
 
+> **Superseded for deployment.** The whole system (all five Lambdas, the shared
+> HTTP API, EventBridge, IAM, CloudWatch, S3 + CloudFront) is now defined in
+> [`infrastructure/aws/template.yaml`](../template.yaml), built from the shared
+> package `backend/dist/lambda-package` (`npm run package:lambdas`). Its header
+> holds the deployment checklist. This file is kept for the AnonymousFeedbackLambda
+> rationale (permissions, secrets, monitoring); where its commands differ, the
+> template wins.
+
 **Status of everything in this folder: Prepared for AWS.** Nothing has been created in AWS. Each step below names its own verification, and a step is "Verified in AWS" only after you have done that check.
 
 ## Contents

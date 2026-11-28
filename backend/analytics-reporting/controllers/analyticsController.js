@@ -191,6 +191,9 @@ const getResponseRates = handleRequest(
 );
 
 module.exports = {
+    // Shared with reportController (same validation and instructor scoping).
+    RequestError,
+    getAuthorizedFilters,
     getOverview,
     getFeedbackTrends,
     getSemesterComparison,

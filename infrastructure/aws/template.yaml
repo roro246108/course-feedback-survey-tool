@@ -1,0 +1,1295 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  Course Feedback Survey Tool - complete serverless stack. Five Lambdas behind
+  one HTTP API, the course-feedback-events bus, the reminder schedule and DLQ,
+  IAM roles, CloudWatch logs/alarms, and the React site on S3 + CloudFront.
+  Neon PostgreSQL stays external (reached over TLS); Brevo/Resend stay external.
+  CONFIGURATION ONLY - NOT DEPLOYED. Build first: cd backend && npm run package:lambdas
+
+# ---------------------------------------------------------------------------
+# Deployment checklist (manual steps; nothing here has been run)
+#  1. Neon: migrations 002 and 003 are applied in the current neondb (verified
+#     by npm run db:check). For a new database apply both as the schema owner
+#     after creating role analytics_readonly. Use the -pooler host.
+#  2. Secrets Manager: create the five secrets below (JSON, keys listed on each
+#     parameter). Never put values in this file, samconfig.toml or Git.
+#  3. Brevo: verify the sender address. Resend/Gmail: verify EMAIL_FROM.
+#  4. cd backend && npm ci && npm test && npm run package:lambdas
+#     && npm run validate:deploy
+#  5. sam validate --lint -t infrastructure/aws/template.yaml
+#  6. First deploy: FrontendOrigin is not known until CloudFront exists.
+#     Deploy with FrontendOrigin=https://pending.invalid, read the
+#     FrontendUrl output, then redeploy with FrontendOrigin=<FrontendUrl>
+#     (or use FrontendDomainName + FrontendCertificateArn for one pass).
+#  7. cd frontend && npm ci && npm run build (VITE_API_URL left EMPTY: the
+#     site and /api share the CloudFront origin), then
+#     aws s3 sync dist s3://<FrontendBucketName> --delete and invalidate /*.
+#  8. Smoke: GET <FrontendUrl>/api/auth/health -> 200; /api/surveys -> 401.
+#  9. Reminders stay ReminderDryRun=true, schedule DISABLED until a staging
+#     run confirms the Brevo ledger (see backend/survey-reminders/README.md).
+# ---------------------------------------------------------------------------
+
+Parameters:
+  FrontendOrigin:
+    Type: String
+    Description: >-
+      Public origin of the website, no trailing slash (the CloudFront URL or
+      custom domain). Used for CSRF origin checks, CORS and reminder links.
+    AllowedPattern: "^https?://[^/\\s]+$"
+
+  FrontendDomainName:
+    Type: String
+    Default: ""
+    Description: Optional custom domain for CloudFront (requires FrontendCertificateArn).
+
+  FrontendCertificateArn:
+    Type: String
+    Default: ""
+    Description: Optional ACM certificate ARN in us-east-1 for FrontendDomainName.
+
+  EventBusName:
+    Type: String
+    Default: course-feedback-events
+
+  AuthenticationSecretArn:
+    Type: String
+    Description: >-
+      Secret JSON keys: DATABASE_URL, ACCESS_TOKEN_SECRET, CSRF_SECRET, and
+      RESEND_API_KEY (EmailProvider=resend) or EMAIL_APP_PASSWORD (gmail).
+
+  SurveyManagementSecretArn:
+    Type: String
+    Description: "Secret JSON keys: DATABASE_URL, ACCESS_TOKEN_SECRET."
+
+  AnonymousFeedbackSecretArn:
+    Type: String
+    Description: "Secret JSON keys: DATABASE_URL, ACCESS_TOKEN_SECRET."
+
+  AnalyticsSecretArn:
+    Type: String
+    Description: >-
+      Secret JSON keys: DATABASE_URL (must use the analytics_readonly Neon
+      role), ACCESS_TOKEN_SECRET.
+
+  SurveyReminderSecretArn:
+    Type: String
+    Description: "Secret JSON keys: DATABASE_URL, BREVO_API_KEY."
+
+  EmailProvider:
+    Type: String
+    AllowedValues: [resend, gmail]
+    Default: resend
+    Description: Transactional e-mail provider for authentication e-mails.
+
+  EmailFrom:
+    Type: String
+    Default: ""
+    Description: Sender for authentication e-mails (Resend). Not secret.
+
+  EmailUser:
+    Type: String
+    Default: ""
+    Description: Gmail account (EmailProvider=gmail). Not secret.
+
+  BrevoSenderEmail:
+    Type: String
+    Description: Verified Brevo sender address for survey reminders (not secret).
+
+  BrevoSenderName:
+    Type: String
+    Default: Course Feedback
+
+  EligibilityProvider:
+    Type: String
+    AllowedValues: [survey-management-lambda, local-db]
+    Default: survey-management-lambda
+    Description: >-
+      How AnonymousFeedbackLambda verifies enrollment: direct invoke of
+      SurveyManagementLambda (target design) or a direct Neon query.
+
+  ReminderDryRun:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "true"
+
+  ReminderScheduleState:
+    Type: String
+    AllowedValues: [ENABLED, DISABLED]
+    Default: DISABLED
+
+  SurveyManagementReservedConcurrency:
+    Type: Number
+    Default: 10
+    MinValue: 0
+    Description: >-
+      0 = no reservation (needed on new accounts whose concurrency quota is 10).
+      Otherwise caps concurrent executions and therefore Neon connections.
+
+  AlarmTopicArn:
+    Type: String
+    Default: ""
+    Description: Optional SNS topic ARN notified by every alarm.
+
+  LogRetentionInDays:
+    Type: Number
+    Default: 30
+
+  ApiThrottlingBurstLimit:
+    Type: Number
+    Default: 50
+
+  ApiThrottlingRateLimit:
+    Type: Number
+    Default: 25
+
+Conditions:
+  HasCustomDomain: !Not [!Equals [!Ref FrontendDomainName, ""]]
+  HasAlarmTopic: !Not [!Equals [!Ref AlarmTopicArn, ""]]
+  ReserveSurveyManagementConcurrency: !Not [!Equals [!Ref SurveyManagementReservedConcurrency, 0]]
+  UsesRemoteEligibility: !Equals [!Ref EligibilityProvider, survey-management-lambda]
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures: [x86_64]
+    # Shared, pre-built artifact (backend/scripts/packageLambdas.js).
+    CodeUri: ../../backend/dist/lambda-package
+    Tracing: PassThrough
+    Environment:
+      Variables:
+        NODE_ENV: production
+        NODE_OPTIONS: --enable-source-maps
+        DOTENV_CONFIG_QUIET: "true"
+        FRONTEND_URL: !Ref FrontendOrigin
+        PG_POOL_MAX: "2"
+        PG_CONNECTION_TIMEOUT_MS: "5000"
+        PG_IDLE_TIMEOUT_MS: "10000"
+        PG_STATEMENT_TIMEOUT_MS: "10000"
+        PG_SSL_REJECT_UNAUTHORIZED: "true"
+
+Resources:
+  # =========================================================================
+  # CloudWatch Logs - one group per Lambda + API access logs
+  # =========================================================================
+  AuthenticationLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/AuthenticationLambda
+      RetentionInDays: !Ref LogRetentionInDays
+
+  SurveyManagementLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/SurveyManagementLambda
+      RetentionInDays: !Ref LogRetentionInDays
+
+  AnonymousFeedbackLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/AnonymousFeedbackLambda
+      RetentionInDays: !Ref LogRetentionInDays
+
+  AnalyticsReportingLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/AnalyticsReportingLambda
+      RetentionInDays: !Ref LogRetentionInDays
+
+  SurveyReminderLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/SurveyReminderLambda
+      RetentionInDays: !Ref LogRetentionInDays
+
+  HttpApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/apigateway/course-feedback-http-api
+      RetentionInDays: !Ref LogRetentionInDays
+
+  # =========================================================================
+  # EventBridge - SurveyPublished/SurveyClosed and FeedbackSubmitted
+  # FeedbackSubmitted is routed to SQS for AnalyticsReportingLambda; the
+  # archive keeps every event replayable for 30 days.
+  # =========================================================================
+  CourseFeedbackEventBus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name: !Ref EventBusName
+
+  CourseFeedbackEventArchive:
+    Type: AWS::Events::Archive
+    Properties:
+      ArchiveName: course-feedback-events-archive
+      SourceArn: !GetAtt CourseFeedbackEventBus.Arn
+      RetentionDays: 30
+      EventPattern:
+        source:
+          - course-feedback.survey-management
+          - course-feedback.anonymous-feedback
+
+  # FeedbackSubmitted -> SQS -> AnalyticsReportingLambda (event source mapping)
+  FeedbackSubmittedToAnalyticsRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: feedback-submitted-to-analytics
+      EventBusName: !Ref CourseFeedbackEventBus
+      EventPattern:
+        source: [course-feedback.anonymous-feedback]
+        detail-type: [FeedbackSubmitted]
+      Targets:
+        - Id: feedback-events-queue
+          Arn: !GetAtt FeedbackEventsQueue.Arn
+
+  # =========================================================================
+  # SQS - feedback events (+ DLQ) and the reminder schedule DLQ
+  # =========================================================================
+  FeedbackEventsDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: feedback-events-dlq
+      MessageRetentionPeriod: 1209600 # 14 days
+      SqsManagedSseEnabled: true
+
+  FeedbackEventsQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: feedback-events-queue
+      # >= 6 x the consumer timeout (15 s), as AWS recommends for Lambda.
+      VisibilityTimeout: 90
+      MessageRetentionPeriod: 345600 # 4 days
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt FeedbackEventsDeadLetterQueue.Arn
+        maxReceiveCount: 3
+
+  FeedbackEventsQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref FeedbackEventsQueue]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowFeedbackRuleOnly
+            Effect: Allow
+            Principal: { Service: events.amazonaws.com }
+            Action: sqs:SendMessage
+            Resource: !GetAtt FeedbackEventsQueue.Arn
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !GetAtt FeedbackSubmittedToAnalyticsRule.Arn
+
+  SurveyReminderDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: survey-reminder-dlq
+      MessageRetentionPeriod: 1209600 # 14 days
+      SqsManagedSseEnabled: true
+
+  # =========================================================================
+  # IAM - one least-privilege role per function
+  # =========================================================================
+  AuthenticationRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: authentication-role
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: authentication-logs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "${AuthenticationLogGroup.Arn}:*"
+        - PolicyName: authentication-secret
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref AuthenticationSecretArn
+
+  SurveyManagementRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: survey-mgmt-role
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: survey-mgmt-logs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "${SurveyManagementLogGroup.Arn}:*"
+        - PolicyName: survey-mgmt-secret
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref SurveyManagementSecretArn
+        - PolicyName: survey-mgmt-put-lifecycle-events
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: events:PutEvents
+                Resource: !GetAtt CourseFeedbackEventBus.Arn
+                Condition:
+                  StringEquals:
+                    events:source: course-feedback.survey-management
+                    events:detail-type: [SurveyPublished, SurveyClosed]
+
+  AnonymousFeedbackRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: anonymous-feedback-role
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: anonymous-feedback-logs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "${AnonymousFeedbackLogGroup.Arn}:*"
+        - PolicyName: anonymous-feedback-secret
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref AnonymousFeedbackSecretArn
+        - PolicyName: anonymous-feedback-put-events
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: events:PutEvents
+                Resource: !GetAtt CourseFeedbackEventBus.Arn
+                Condition:
+                  StringEquals:
+                    events:source: course-feedback.anonymous-feedback
+                    events:detail-type: FeedbackSubmitted
+        - !If
+          - UsesRemoteEligibility
+          - PolicyName: anonymous-feedback-invoke-eligibility
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action: lambda:InvokeFunction
+                  Resource: !GetAtt SurveyManagementFunction.Arn
+          - !Ref AWS::NoValue
+
+  AnalyticsReportingRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: analytics-reporting-role
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: analytics-logs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "${AnalyticsReportingLogGroup.Arn}:*"
+        - PolicyName: analytics-secret
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref AnalyticsSecretArn
+        - PolicyName: analytics-reports-and-events-storage
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource:
+                  - !Sub "${ReportsBucket.Arn}/reports/*"
+                  - !Sub "${ReportsBucket.Arn}/feedback-events/*"
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt ReportsBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix: ["feedback-events/*"]
+        - PolicyName: analytics-consume-feedback-events
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes, sqs:ChangeMessageVisibility]
+                Resource: !GetAtt FeedbackEventsQueue.Arn
+
+  SurveyReminderRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: survey-reminder-role
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: survey-reminder-logs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "${SurveyReminderLogGroup.Arn}:*"
+        - PolicyName: survey-reminder-secret
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref SurveyReminderSecretArn
+
+  SurveyReminderSchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: survey-reminder-scheduler-role
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: scheduler.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: invoke-survey-reminder-lambda
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt SurveyReminderFunction.Arn
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt SurveyReminderDeadLetterQueue.Arn
+
+  # =========================================================================
+  # Lambda functions (shared package, different handlers)
+  # =========================================================================
+  AuthenticationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: AuthenticationLambda
+      Description: Login, refresh, logout, CSRF, invitations, verification, password reset, admin users.
+      Handler: authentication/lambda.handler
+      Role: !GetAtt AuthenticationRole.Arn
+      MemorySize: 512 # argon2 hashing
+      Timeout: 15
+      LoggingConfig:
+        LogFormat: Text
+        LogGroup: !Ref AuthenticationLogGroup
+      Environment:
+        Variables:
+          SECRETS_ARN: !Ref AuthenticationSecretArn
+          EMAIL_PROVIDER: !Ref EmailProvider
+          EMAIL_FROM: !Ref EmailFrom
+          EMAIL_USER: !Ref EmailUser
+          ACCESS_TOKEN_EXPIRES_IN: 10m
+          REFRESH_TOKEN_EXPIRES_IN_DAYS: "7"
+
+  SurveyManagementFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: SurveyManagementLambda
+      Description: Survey CRUD, questions, lifecycle events, eligibility (direct invoke) and admin dashboard.
+      Handler: survey-management/lambda/surveyManagementLambda.handler
+      Role: !GetAtt SurveyManagementRole.Arn
+      MemorySize: 512
+      Timeout: 15
+      ReservedConcurrentExecutions: !If
+        - ReserveSurveyManagementConcurrency
+        - !Ref SurveyManagementReservedConcurrency
+        - !Ref AWS::NoValue
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref SurveyManagementLogGroup
+      Environment:
+        Variables:
+          SECRETS_ARN: !Ref SurveyManagementSecretArn
+          EVENT_BUS_NAME: !Ref EventBusName
+          SURVEY_EVENTS_ENABLED: "true"
+
+  AnonymousFeedbackFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: AnonymousFeedbackLambda
+      Description: Available surveys, anonymous submission, student dashboard, FeedbackSubmitted events.
+      Handler: anonymous-feedback/lambda.handler
+      Role: !GetAtt AnonymousFeedbackRole.Arn
+      MemorySize: 256
+      # Eligibility can take 3 x 2 s plus backoff before the submission runs.
+      Timeout: 20
+      LoggingConfig:
+        LogFormat: Text
+        LogGroup: !Ref AnonymousFeedbackLogGroup
+      Environment:
+        Variables:
+          # This Lambda has its own secret loader (config/secrets.js).
+          ANONYMOUS_FEEDBACK_SECRET_ID: !Ref AnonymousFeedbackSecretArn
+          ELIGIBILITY_PROVIDER: !Ref EligibilityProvider
+          SURVEY_MANAGEMENT_LAMBDA_NAME: SurveyManagementLambda
+          SURVEY_MANAGEMENT_TIMEOUT_MS: "2000"
+          EVENT_PUBLISHER: eventbridge
+          EVENT_BUS_NAME: !Ref EventBusName
+          LOG_LEVEL: info
+          DB_CONNECTION_TIMEOUT_MS: "5000"
+
+  AnalyticsReportingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: AnalyticsReportingLambda
+      Description: Read-only analytics, FeedbackSubmitted consumer (SQS), CSV reports in private S3.
+      Handler: analytics-reporting/lambda/handler.handler
+      Role: !GetAtt AnalyticsReportingRole.Arn
+      MemorySize: 512
+      Timeout: 15
+      LoggingConfig:
+        LogFormat: Text
+        LogGroup: !Ref AnalyticsReportingLogGroup
+      Environment:
+        Variables:
+          SECRETS_ARN: !Ref AnalyticsSecretArn
+          REPORTS_BUCKET_NAME: !Ref ReportsBucket
+          REPORT_URL_TTL_SECONDS: "300"
+      Events:
+        FeedbackSubmitted:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt FeedbackEventsQueue.Arn
+            BatchSize: 10
+            MaximumBatchingWindowInSeconds: 5
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            ScalingConfig:
+              MaximumConcurrency: 2
+
+  SurveyReminderFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: SurveyReminderLambda
+      Description: Daily 10:00 Africa/Cairo survey closing reminders via Brevo.
+      Handler: survey-reminders/lambdaHandler.handler
+      Role: !GetAtt SurveyReminderRole.Arn
+      MemorySize: 256
+      Timeout: 300
+      # One run at a time: concurrent runs could send duplicate reminders.
+      ReservedConcurrentExecutions: 1
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref SurveyReminderLogGroup
+      Environment:
+        Variables:
+          SECRETS_ARN: !Ref SurveyReminderSecretArn
+          BREVO_SENDER_EMAIL: !Ref BrevoSenderEmail
+          BREVO_SENDER_NAME: !Ref BrevoSenderName
+          REMINDER_DEDUPE_MODE: brevo-ledger
+          REMINDER_LEDGER_LOOKBACK_DAYS: "30"
+          REMINDER_DRY_RUN: !Ref ReminderDryRun
+
+  # =========================================================================
+  # EventBridge Scheduler - 10:00 Africa/Cairo daily
+  # =========================================================================
+  SurveyReminderSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: survey-reminder-daily-1000-cairo
+      Description: Sends survey closing reminders 3 days before the closing date.
+      ScheduleExpression: cron(0 10 * * ? *)
+      ScheduleExpressionTimezone: Africa/Cairo
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: !Ref ReminderScheduleState
+      Target:
+        Arn: !GetAtt SurveyReminderFunction.Arn
+        RoleArn: !GetAtt SurveyReminderSchedulerRole.Arn
+        Input: "{}"
+        DeadLetterConfig:
+          Arn: !GetAtt SurveyReminderDeadLetterQueue.Arn
+        RetryPolicy:
+          # A retried invocation could repeat sends; the next daily run
+          # performs catch-up while the survey is still open.
+          MaximumRetryAttempts: 0
+          MaximumEventAgeInSeconds: 3600
+
+  # =========================================================================
+  # API Gateway HTTP API: course-feedback-http-api
+  # No JWT authorizer: HS256 project tokens are verified in each Lambda.
+  # =========================================================================
+  CourseFeedbackHttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: course-feedback-http-api
+      ProtocolType: HTTP
+      CorsConfiguration:
+        AllowOrigins: [!Ref FrontendOrigin]
+        AllowMethods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
+        AllowHeaders: [authorization, content-type, x-csrf-token, idempotency-key]
+        ExposeHeaders: [x-survey-event-status, x-request-id, retry-after]
+        AllowCredentials: true
+        MaxAge: 600
+
+  CourseFeedbackHttpApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: !Ref ApiThrottlingBurstLimit
+        ThrottlingRateLimit: !Ref ApiThrottlingRateLimit
+      AccessLogSettings:
+        DestinationArn: !GetAtt HttpApiAccessLogGroup.Arn
+        # No query strings, headers or bodies are logged.
+        Format: >-
+          {"requestId":"$context.requestId","routeKey":"$context.routeKey",
+          "status":"$context.status","latency":"$context.responseLatency",
+          "integrationError":"$context.integrationErrorMessage"}
+
+  AuthenticationIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt AuthenticationFunction.Arn
+      PayloadFormatVersion: "2.0"
+      TimeoutInMillis: 29000
+
+  SurveyManagementIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt SurveyManagementFunction.Arn
+      PayloadFormatVersion: "2.0"
+      TimeoutInMillis: 29000
+
+  AnonymousFeedbackIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt AnonymousFeedbackFunction.Arn
+      PayloadFormatVersion: "2.0"
+      TimeoutInMillis: 29000
+
+  AnalyticsReportingIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt AnalyticsReportingFunction.Arn
+      PayloadFormatVersion: "2.0"
+      TimeoutInMillis: 29000
+
+  # ---- AuthenticationLambda routes (Express routers do the fine routing) ----
+  RouteAuthProxy:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: ANY /api/auth/{proxy+}
+      Target: !Sub integrations/${AuthenticationIntegration}
+  RouteAdminProxy:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: ANY /api/admin/{proxy+}
+      Target: !Sub integrations/${AuthenticationIntegration}
+
+  # ---- SurveyManagementLambda routes (mirror survey-management/lambda/routes.js) ----
+  RouteListSurveys:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: GET /api/surveys
+      Target: !Sub integrations/${SurveyManagementIntegration}
+  RouteCreateSurvey:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: POST /api/surveys
+      Target: !Sub integrations/${SurveyManagementIntegration}
+  RouteListCourses:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: GET /api/surveys/courses
+      Target: !Sub integrations/${SurveyManagementIntegration}
+  RouteListInstructors:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: GET /api/surveys/instructors
+      Target: !Sub integrations/${SurveyManagementIntegration}
+  RouteListSemesters:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: GET /api/surveys/semesters
+      Target: !Sub integrations/${SurveyManagementIntegration}
+  RouteGetSurvey:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: GET /api/surveys/{id}
+      Target: !Sub integrations/${SurveyManagementIntegration}
+  RouteUpdateSurvey:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: PUT /api/surveys/{id}
+      Target: !Sub integrations/${SurveyManagementIntegration}
+  RouteDeleteSurvey:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: DELETE /api/surveys/{id}
+      Target: !Sub integrations/${SurveyManagementIntegration}
+  RouteChangeSurveyStatus:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: PATCH /api/surveys/{id}/status
+      Target: !Sub integrations/${SurveyManagementIntegration}
+  RouteGetQuestions:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: GET /api/surveys/{id}/questions
+      Target: !Sub integrations/${SurveyManagementIntegration}
+  RouteAddQuestion:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: POST /api/surveys/{id}/questions
+      Target: !Sub integrations/${SurveyManagementIntegration}
+  RouteReorderQuestions:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: PUT /api/surveys/{id}/questions/reorder
+      Target: !Sub integrations/${SurveyManagementIntegration}
+  RouteUpdateQuestion:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: PUT /api/surveys/{id}/questions/{questionId}
+      Target: !Sub integrations/${SurveyManagementIntegration}
+  RouteDeleteQuestion:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: DELETE /api/surveys/{id}/questions/{questionId}
+      Target: !Sub integrations/${SurveyManagementIntegration}
+  RouteDashboardStats:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: GET /api/dashboard/stats
+      Target: !Sub integrations/${SurveyManagementIntegration}
+  RouteDashboardResponseTrend:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: GET /api/dashboard/response-trend
+      Target: !Sub integrations/${SurveyManagementIntegration}
+  RouteDashboardSurveyStatus:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: GET /api/dashboard/survey-status
+      Target: !Sub integrations/${SurveyManagementIntegration}
+  RouteDashboardRecentSurveys:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: GET /api/dashboard/recent-surveys
+      Target: !Sub integrations/${SurveyManagementIntegration}
+
+  # ---- AnonymousFeedbackLambda routes ----
+  RouteStudentProxy:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: ANY /api/student/{proxy+}
+      Target: !Sub integrations/${AnonymousFeedbackIntegration}
+  RouteFeedbackProxy:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: ANY /api/feedback/{proxy+}
+      Target: !Sub integrations/${AnonymousFeedbackIntegration}
+  RouteSurveyResponses:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: POST /api/surveys/{id}/responses
+      Target: !Sub integrations/${AnonymousFeedbackIntegration}
+
+  # ---- AnalyticsReportingLambda routes ----
+  RouteAnalyticsProxy:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: ANY /api/analytics/{proxy+}
+      Target: !Sub integrations/${AnalyticsReportingIntegration}
+  RouteSemesterComparison:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: GET /api/semester-comparison
+      Target: !Sub integrations/${AnalyticsReportingIntegration}
+  RouteAnalyticsHealth:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref CourseFeedbackHttpApi
+      RouteKey: GET /api/health/analytics
+      Target: !Sub integrations/${AnalyticsReportingIntegration}
+
+  # ---- API Gateway may invoke each function only for its own paths ----
+  AuthenticationApiInvokeAuth:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref AuthenticationFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${CourseFeedbackHttpApi}/*/*/api/auth/*"
+  AuthenticationApiInvokeAdmin:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref AuthenticationFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${CourseFeedbackHttpApi}/*/*/api/admin/*"
+  SurveyManagementApiInvokeSurveys:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref SurveyManagementFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${CourseFeedbackHttpApi}/*/*/api/surveys*"
+  SurveyManagementApiInvokeDashboard:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref SurveyManagementFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${CourseFeedbackHttpApi}/*/*/api/dashboard/*"
+  AnonymousFeedbackApiInvokeStudent:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref AnonymousFeedbackFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${CourseFeedbackHttpApi}/*/*/api/student/*"
+  AnonymousFeedbackApiInvokeFeedback:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref AnonymousFeedbackFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${CourseFeedbackHttpApi}/*/*/api/feedback/*"
+  AnonymousFeedbackApiInvokeResponses:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref AnonymousFeedbackFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${CourseFeedbackHttpApi}/*/POST/api/surveys/*/responses"
+  AnalyticsApiInvokeAnalytics:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref AnalyticsReportingFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${CourseFeedbackHttpApi}/*/*/api/analytics/*"
+  AnalyticsApiInvokeSemesterComparison:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref AnalyticsReportingFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${CourseFeedbackHttpApi}/*/GET/api/semester-comparison"
+  AnalyticsApiInvokeHealth:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref AnalyticsReportingFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${CourseFeedbackHttpApi}/*/GET/api/health/analytics"
+
+  # =========================================================================
+  # Frontend: private S3 bucket + CloudFront (OAC). /api/* is forwarded to
+  # the HTTP API so the site and API share one origin: the refresh-token and
+  # CSRF cookies (SameSite=Lax) stay first-party.
+  # =========================================================================
+  FrontendBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "course-feedback-web-${AWS::AccountId}-${AWS::Region}"
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  # Private bucket for generated CSV reports and processed feedback events.
+  # Downloads use presigned GET URLs issued by AnalyticsReportingLambda.
+  ReportsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "course-feedback-reports-${AWS::AccountId}-${AWS::Region}"
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-generated-reports
+            Status: Enabled
+            Prefix: reports/
+            ExpirationInDays: 30
+
+  ReportsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ReportsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt ReportsBucket.Arn
+              - !Sub "${ReportsBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  FrontendOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: course-feedback-web-oac
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  FrontendBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FrontendBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowCloudFrontRead
+            Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub "${FrontendBucket.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${FrontendDistribution}"
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt FrontendBucket.Arn
+              - !Sub "${FrontendBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # React Router (BrowserRouter): serve index.html for client-side routes.
+  # Only the S3 behaviour uses it, so API 403/404 responses are untouched.
+  SpaRewriteFunction:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: course-feedback-spa-rewrite
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Rewrite extension-less paths to /index.html
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var request = event.request;
+          var lastSegment = request.uri.split('/').pop();
+          if (lastSegment.indexOf('.') === -1) {
+            request.uri = '/index.html';
+          }
+          return request;
+        }
+
+  FrontendDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: Course Feedback Survey Tool
+        DefaultRootObject: index.html
+        HttpVersion: http2and3
+        PriceClass: PriceClass_100
+        Aliases: !If [HasCustomDomain, [!Ref FrontendDomainName], !Ref AWS::NoValue]
+        ViewerCertificate: !If
+          - HasCustomDomain
+          - AcmCertificateArn: !Ref FrontendCertificateArn
+            SslSupportMethod: sni-only
+            MinimumProtocolVersion: TLSv1.2_2021
+          - CloudFrontDefaultCertificate: true
+        Origins:
+          - Id: frontend-s3
+            DomainName: !GetAtt FrontendBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt FrontendOriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+          - Id: http-api
+            DomainName: !Sub "${CourseFeedbackHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+        DefaultCacheBehavior:
+          TargetOriginId: frontend-s3
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          AllowedMethods: [GET, HEAD, OPTIONS]
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt SpaRewriteFunction.FunctionMetadata.FunctionARN
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: http-api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # Managed-CachingDisabled
+            # Forwards cookies, query strings and all headers except Host.
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # Managed-AllViewerExceptHostHeader
+
+  # =========================================================================
+  # CloudWatch alarms and metric filters
+  # =========================================================================
+  AuthenticationErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: AuthenticationLambda-errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref AuthenticationFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  SurveyManagementErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: SurveyManagementLambda-errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref SurveyManagementFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  AnonymousFeedbackErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: AnonymousFeedbackLambda-errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref AnonymousFeedbackFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  AnalyticsReportingErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: AnalyticsReportingLambda-errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref AnalyticsReportingFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  SurveyReminderErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: SurveyReminderLambda-errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref SurveyReminderFunction }]
+      Statistic: Sum
+      Period: 86400
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  SurveyReminderDeadLetterAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: SurveyReminder-dlq-not-empty
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions: [{ Name: QueueName, Value: !GetAtt SurveyReminderDeadLetterQueue.QueueName }]
+      Statistic: Maximum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  FeedbackEventsDeadLetterAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: FeedbackEvents-dlq-not-empty
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions: [{ Name: QueueName, Value: !GetAtt FeedbackEventsDeadLetterQueue.QueueName }]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  # SurveyManagement logs SURVEY_EVENT_PUBLISH_FAILED when an event is lost.
+  SurveyEventPublishFailedMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref SurveyManagementLogGroup
+      FilterPattern: '"SURVEY_EVENT_PUBLISH_FAILED"'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/SurveyManagement
+          MetricName: SurveyEventPublishFailed
+          MetricValue: "1"
+          DefaultValue: 0
+
+  # AnonymousFeedback emits EMF metrics (utils/logger.js) under [Service].
+  FeedbackEventPublishFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: AnonymousFeedbackLambda-EventPublishFailed
+      Namespace: CourseFeedback/AnonymousFeedback
+      MetricName: EventPublishFailed
+      Dimensions: [{ Name: Service, Value: AnonymousFeedbackLambda }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  FeedbackEligibilityFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: AnonymousFeedbackLambda-EligibilityCheckFailed
+      Namespace: CourseFeedback/AnonymousFeedback
+      MetricName: EligibilityCheckFailed
+      Dimensions: [{ Name: Service, Value: AnonymousFeedbackLambda }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+Outputs:
+  FrontendUrl:
+    Description: Website URL. Use as FrontendOrigin on the second deploy.
+    Value: !If
+      - HasCustomDomain
+      - !Sub "https://${FrontendDomainName}"
+      - !Sub "https://${FrontendDistribution.DomainName}"
+  FrontendBucketName:
+    Description: aws s3 sync frontend/dist s3://<this> --delete
+    Value: !Ref FrontendBucket
+  FrontendDistributionId:
+    Value: !Ref FrontendDistribution
+  HttpApiEndpoint:
+    Description: Direct API endpoint (the browser uses <FrontendUrl>/api instead).
+    Value: !GetAtt CourseFeedbackHttpApi.ApiEndpoint
+  EventBusArn:
+    Value: !GetAtt CourseFeedbackEventBus.Arn
+  ReportsBucketName:
+    Value: !Ref ReportsBucket
+  FeedbackEventsDeadLetterQueueUrl:
+    Value: !Ref FeedbackEventsDeadLetterQueue
+  SurveyReminderDeadLetterQueueUrl:
+    Value: !Ref SurveyReminderDeadLetterQueue
+  SurveyManagementFunctionArn:
+    Value: !GetAtt SurveyManagementFunction.Arn

@@ -24,10 +24,10 @@ import {
 } from 'lucide-react';
 import '../../App.css';
 
-const API_URL = 'http://localhost:5000/api/semester-comparison/';
-
-// Used only to fill the course and instructor filter lists
-const ANALYTICS_URL = 'http://localhost:5000/api/analytics';
+import {
+  ANALYTICS_API_URL as ANALYTICS_URL, // used only to fill the filter lists
+  SEMESTER_COMPARISON_API_URL as API_URL
+} from '../../config/api';
 
 // Query string with only the filters that are set
 function buildQuery(params) {

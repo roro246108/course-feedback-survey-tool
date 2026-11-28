@@ -20,11 +20,10 @@ const logger = require("../utils/logger");
 //     fails closed (503 ELIGIBILITY_CHECK_UNAVAILABLE) when no definitive
 //     answer is obtained.
 //
-//     The request/response contract below is a PROPOSAL (contract v1). It
-//     has NOT been agreed with the SurveyManagementLambda owner yet; see
-//     docs/AnonymousFeedbackLambda_Implementation_Report.md section 12.11.
-//     All contract-specific code is in buildEligibilityRequest() and
-//     parseEligibilityResponse().
+//     The request/response contract is the one SurveyManagementLambda
+//     implements (action "checkStudentEligibility"). All contract-specific
+//     code is in buildEligibilityRequest() and parseEligibilityResponse(),
+//     and tests/eligibilityContract.test.js runs both sides together.
 // ======================================
 
 const PROVIDERS = Object.freeze({
@@ -81,22 +80,56 @@ function requiresPreTransactionCheck() {
 }
 
 // ======================================
-// Contract v1 (PROPOSED - requires team agreement)
+// Contract (matches SurveyManagementLambda's direct-invoke handler in
+// backend/survey-management/lambda/surveyManagementLambda.js)
+//
+//   Request:  { action: "checkStudentEligibility", surveyId, studentId }
+//   Success:  { ok: true,  data: { surveyId, eligible, reason } }
+//   Failure:  { ok: false, error: { code, message } }
+//
+// SurveyManagementLambda evaluates the whole survey lifecycle and returns
+// the first failing reason. This service already checks openness and
+// duplicate participation inside its own transaction (with accurate 403/409
+// responses), so for submission purposes "eligible" means the student is an
+// active student enrolled in the survey's course and semester - the same
+// meaning as the local-db provider.
 // ======================================
+
+const DIRECT_ACTION = "checkStudentEligibility";
+
+// Reasons that say nothing against enrollment; the submission transaction
+// reports these cases itself (SURVEY_NOT_OPEN, ALREADY_SUBMITTED).
+const ENROLLMENT_OK_REASONS = Object.freeze(
+  new Set([
+    "ELIGIBLE",
+    "SURVEY_NOT_PUBLISHED",
+    "SURVEY_NOT_OPEN",
+    "ALREADY_PARTICIPATED",
+  ])
+);
 
 function buildEligibilityRequest(surveyId, studentId) {
   return {
-    action: "checkEligibility",
-    contractVersion: "1",
-    source: "AnonymousFeedbackLambda",
+    action: DIRECT_ACTION,
     surveyId,
     studentId,
   };
 }
 
-// Accepts either a direct Lambda result  { eligible: boolean, reason? }
-// or an API Gateway proxy-shaped result  { statusCode, body: "<json>" }
-// (in case SurveyManagementLambda is an Express app behind serverless-http).
+function interpretEligibilityData(data) {
+  if (!data || typeof data.eligible !== "boolean") {
+    throw new EligibilityAttemptError("CONTRACT_VIOLATION", false);
+  }
+
+  const reason = typeof data.reason === "string" ? data.reason : undefined;
+  const eligible = data.eligible || (reason !== undefined && ENROLLMENT_OK_REASONS.has(reason));
+
+  return { eligible, reason };
+}
+
+// Accepts the SurveyManagementLambda envelope { ok, data | error }, a bare
+// { eligible, reason } object, or an API Gateway proxy-shaped result
+// { statusCode, body: "<json>" }.
 function parseEligibilityResponse(rawPayload) {
   let payload;
 
@@ -104,6 +137,20 @@ function parseEligibilityResponse(rawPayload) {
     payload = JSON.parse(Buffer.from(rawPayload || []).toString("utf8"));
   } catch {
     throw new EligibilityAttemptError("MALFORMED_RESPONSE", false);
+  }
+
+  if (payload && typeof payload === "object" && typeof payload.ok === "boolean") {
+    if (payload.ok) {
+      return interpretEligibilityData(payload.data);
+    }
+
+    const code = payload.error?.code;
+    // Transient on the callee side (database or secret unavailable): retry.
+    if (code === "ELIGIBILITY_CHECK_UNAVAILABLE" || code === "SERVICE_UNAVAILABLE") {
+      throw new EligibilityAttemptError(`UPSTREAM_${code}`, true);
+    }
+
+    throw new EligibilityAttemptError(`UPSTREAM_${code || "ERROR"}`, false);
   }
 
   if (payload && typeof payload === "object" && "statusCode" in payload) {
@@ -132,14 +179,7 @@ function parseEligibilityResponse(rawPayload) {
     }
   }
 
-  if (!payload || typeof payload.eligible !== "boolean") {
-    throw new EligibilityAttemptError("CONTRACT_VIOLATION", false);
-  }
-
-  return {
-    eligible: payload.eligible,
-    reason: typeof payload.reason === "string" ? payload.reason : undefined,
-  };
+  return interpretEligibilityData(payload);
 }
 
 // ======================================

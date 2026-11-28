@@ -2,7 +2,8 @@ const crypto = require('crypto');
 
 // Event contract for Survey Management lifecycle events published to the
 // "course-feedback-events" EventBridge bus. See
-// docs/SURVEY_MANAGEMENT_INTEGRATION.md for the consumer-facing contract.
+// infrastructure/aws/survey-management/eventbridge/survey-lifecycle-event.schema.json
+// for the consumer-facing contract.
 
 const EVENT_SOURCE = 'course-feedback.survey-management';
 const EVENT_VERSION = '1.0';

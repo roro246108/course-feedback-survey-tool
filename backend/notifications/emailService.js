@@ -210,8 +210,20 @@ function createEmailSender({
       sendEmailWithClient(client, env.EMAIL_FROM, options);
   }
 
+  // Local / Floci testing only: nothing leaves the process. The production
+  // template restricts EMAIL_PROVIDER to gmail or resend.
+  if (selectedProvider === "dry-run") {
+    return async ({ to }) => {
+      const domain = String(to || "").split("@")[1] || "unknown";
+      console.warn(
+        JSON.stringify({ event: "email_dry_run", recipientDomain: domain })
+      );
+      return { id: "dry-run" };
+    };
+  }
+
   throw new Error(
-    "EMAIL_PROVIDER must be set to either 'gmail' or 'resend'."
+    "EMAIL_PROVIDER must be set to 'gmail', 'resend' or 'dry-run'."
   );
 }
 

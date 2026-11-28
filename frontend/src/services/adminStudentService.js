@@ -1,6 +1,4 @@
-const API_BASE_URL = `${
-  import.meta.env.VITE_API_URL || "http://localhost:5000"
-}`.replace(/\/+$/, "") + "/api";
+import { API_BASE_URL } from "../config/api";
 
 async function readResponse(response, fallbackMessage) {
   let result;

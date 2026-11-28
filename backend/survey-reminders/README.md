@@ -2,7 +2,7 @@
 
 Handler: `survey-reminders/lambdaHandler.handler`. **Not deployed.** The
 EventBridge Scheduler schedule is defined as configuration only in
-`infrastructure/aws/survey-management/template.yaml`. The Express server does
+`infrastructure/aws/template.yaml`. The Express server does
 not start the reminder job.
 
 ## Scheduling and runtime configuration
