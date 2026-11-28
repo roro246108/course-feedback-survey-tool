@@ -1,29 +1,26 @@
 
-<<<<<<< Updated upstream
-const API_URL = 'http://localhost:5000/api/dashboard';
-=======
 import { resolveSurveyManagementApiBase } from "../config/surveyManagementApi";
->>>>>>> Stashed changes
 
-// Get dashboard statistics
-export const getDashboardStats = async () => {
-    try {
-        const response = await fetch(`${API_URL}/stats`);
 
-        if (!response.ok) {
-            throw new Error('Failed to fetch dashboard statistics');
-        }
+const API_BASE_URL = `${(
+  import.meta.env.VITE_API_URL || "http://localhost:5000"
+).replace(/\/+$/, "")}/api`;
 
-        const result = await response.json();
-        return result.data;
+// ==========================================
+// Student / Anonymous Feedback Dashboard
+// ==========================================
 
-<<<<<<< Updated upstream
+// Get recent feedback submissions
+export async function getRecentSubmissions(apiFetch) {
+  const response = await apiFetch(
+    `${API_BASE_URL}/feedback/dashboard/recent-submissions`
+  );
+
     } catch (error) {
         console.error('Dashboard Stats API Error:', error);
         throw error;
     }
 };
-=======
   const result = await response.json();
 
   if (!response.ok) {
@@ -78,58 +75,59 @@ export async function getAdminDashboardStats(apiFetch, options = {}) {
 
   return result.data;
 }
->>>>>>> Stashed changes
+
 
 // Get response trend
-export const getResponseTrend = async () => {
-    try {
-        const response = await fetch(`${API_URL}/response-trend`);
+export async function getResponseTrend(apiFetch, options = {}) {
+  const response = await apiFetch(
+    `${ADMIN_DASHBOARD_URL}/response-trend`,
+    options
+  );
 
-        if (!response.ok) {
-            throw new Error('Failed to fetch response trend');
-        }
+  const result = await response.json();
 
-        const result = await response.json();
-        return result.data;
+  if (!response.ok) {
+    throw new Error(
+      result.message || "Failed to fetch response trend"
+    );
+  }
 
-    } catch (error) {
-        console.error('Response Trend API Error:', error);
-        throw error;
-    }
-};
+  return result.data;
+}
 
 // Get survey status
-export const getSurveyStatus = async () => {
-    try {
-        const response = await fetch(`${API_URL}/survey-status`);
+export async function getSurveyStatus(apiFetch, options = {}) {
+  const response = await apiFetch(
+    `${ADMIN_DASHBOARD_URL}/survey-status`,
+    options
+  );
 
-        if (!response.ok) {
-            throw new Error('Failed to fetch survey status');
-        }
+  const result = await response.json();
 
-        const result = await response.json();
-        return result.data;
+  if (!response.ok) {
+    throw new Error(
+      result.message || "Failed to fetch survey status"
+    );
+  }
 
-    } catch (error) {
-        console.error('Survey Status API Error:', error);
-        throw error;
-    }
-};
+  return result.data;
+}
 
 // Get recent surveys
-export const getRecentSurveys = async () => {
-    try {
-        const response = await fetch(`${API_URL}/recent-surveys`);
+export async function getRecentSurveys(apiFetch, options = {}) {
+  const response = await apiFetch(
+    `${ADMIN_DASHBOARD_URL}/recent-surveys`,
+    options
+  );
 
-        if (!response.ok) {
-            throw new Error('Failed to fetch recent surveys');
-        }
+  const result = await response.json();
 
-        const result = await response.json();
-        return result.data;
+  if (!response.ok) {
+    throw new Error(
+      result.message || "Failed to fetch recent surveys"
+    );
+  }
 
-    } catch (error) {
-        console.error('Recent Surveys API Error:', error);
-        throw error;
-    }
-};
+  return result.data;
+}
+

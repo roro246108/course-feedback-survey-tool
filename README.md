@@ -1,7 +1,5 @@
 # course-feedback-survey-tool
 A serverless course feedback survey system with anonymous submissions, survey management, and analytics and reporting.
-<<<<<<< Updated upstream
-=======
 
 ## Backend email delivery
 
@@ -10,6 +8,7 @@ to use Gmail SMTP with `EMAIL_USER` and `EMAIL_APP_PASSWORD`, or set it to
 `resend` to use `RESEND_API_KEY` and `EMAIL_FROM`. If the selector is omitted,
 the backend defaults to Resend for compatibility. Keep all credentials in the
 backend runtime environment; never commit them.
+
 
 ### Brevo survey reminder email service
 
@@ -47,4 +46,5 @@ uses empty placeholders only.
 The reminder Lambda-compatible handler and deployment-stage notes are in
 [`backend/survey-reminders/README.md`](./backend/survey-reminders/README.md).
 The handler is not deployed and EventBridge is not configured in this project.
->>>>>>> Stashed changes
+
+
