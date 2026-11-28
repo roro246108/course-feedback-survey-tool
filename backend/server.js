@@ -13,17 +13,18 @@ const cors = require("cors");
 const cookieParser = require("cookie-parser");
 const helmet = require("helmet");
 
-// Anonymous Feedback Routes
-const dashboardRoutes = require("./anonymous-feedback/routes/dashboardRoutes");
-const feedbackRoutes = require("./anonymous-feedback/routes/feedbackRoutes");
-const studentSurveyRoutes = require("./anonymous-feedback/routes/studentSurveyRoutes");
+// Anonymous Feedback Routes (same registration is used by the Lambda app)
+const { registerAnonymousFeedbackRoutes } = require("./anonymous-feedback/routes");
 
 // Authentication Routes
 const authRoutes = require("./authentication/routes/authRoutes");
+const adminUserRoutes = require("./authentication/routes/adminUserRoutes");
 
 // Survey Management Routes
 const surveyRoutes = require("./survey-management/routes/surveyRoutes");
 const surveyDashboardRoutes = require("./survey-management/routes/dashboardRoutes");
+const analyticsRoutes = require("./analytics-reporting/routes/analyticsRoutes");
+const semesterComparisonRoutes = require("./analytics-reporting/routes/semesterComparisonRoutes");
 
 const app = express();
 
@@ -47,9 +48,12 @@ app.use(
 app.use(express.json({ limit: "10kb" }));
 app.use(cookieParser());
 app.use("/api/auth", authRoutes);
-app.use("/api/feedback/dashboard", dashboardRoutes);
-app.use("/api/student", studentSurveyRoutes);
-app.use("/api", feedbackRoutes);
+
+// Anonymous Feedback Routes
+
+
+app.use("/api/admin", adminUserRoutes);
+registerAnonymousFeedbackRoutes(app);
 app.use("/api/dashboard", surveyDashboardRoutes);
 app.use("/api/surveys", surveyRoutes);
 app.use("/api/analytics", analyticsRoutes);
@@ -72,12 +76,6 @@ app.use((error, req, res, next) => {
     message: "An unexpected server error occurred.",
   });
 });
-app.listen(PORT, () => {
-  console.log(`Server is running on port ${PORT}`);
-});
-});
-
-// Start Server
 app.listen(PORT, () => {
   console.log(`Server is running on http://localhost:${PORT}`);
 });

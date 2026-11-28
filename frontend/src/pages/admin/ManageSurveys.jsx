@@ -8,7 +8,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
-
+import { useAuth } from '../../context/AuthContext';
 import {
   ClipboardList,
   Hourglass,
@@ -33,6 +33,7 @@ import {
   changeSurveyStatus,
   deleteSurvey
 } from '../../services/surveyService';
+import { getCairoCalendarDayDifference } from '../../utils/surveyDateUtils';
 
 
 const PAGE_SIZE = 5;
@@ -68,9 +69,7 @@ const getDisplayStatus = (survey) => {
   if (
     status === 'published' &&
     survey.closing_date &&
-    new Date(
-      `${String(survey.closing_date).slice(0, 10)}T23:59:59`
-    ) < new Date()
+    getCairoCalendarDayDifference(survey.closing_date) < 0
   ) {
     return 'Closed';
   }
@@ -329,6 +328,7 @@ function ManageSurveys() {
   const location = useLocation();
   const detailsRequest = useRef(null);
   const actionLock = useRef(false);
+  const { apiFetch } = useAuth();
 
   // Surveys Data
   const [surveys, setSurveys] = useState([]);
@@ -365,14 +365,17 @@ function ManageSurveys() {
   // FETCH SURVEYS
   // ============================================
 
-  const fetchSurveys = useCallback(async () => {
+  const fetchSurveys = useCallback(async (signal) => {
 
     setLoading(true);
     setError('');
 
     try {
 
-      const data = await getSurveys();
+      // Fetch surveys
+const data = await getSurveys({ signal }, apiFetch);
+
+      if (signal?.aborted) return false;
 
       if (!Array.isArray(data)) {
         throw new Error('Invalid surveys data received from server.');
@@ -383,20 +386,25 @@ function ManageSurveys() {
 
     } catch (err) {
 
+      if (err.name === 'AbortError' || signal?.aborted) return false;
+
       setError(err.message || 'Unable to load surveys.');
       return false;
 
     } finally {
 
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
 
     }
 
-  }, []);
+  }, [apiFetch]);
 
 
   useEffect(() => {
-    fetchSurveys();
+    const controller = new AbortController();
+    fetchSurveys(controller.signal);
+
+    return () => controller.abort();
   }, [fetchSurveys]);
 
   useEffect(() => {
@@ -623,9 +631,12 @@ function ManageSurveys() {
 
     try {
 
-      const data = await getSurveyById(surveyId, {
-        signal: controller.signal
-      });
+      // View survey details
+const data = await getSurveyById(
+  surveyId,
+  { signal: controller.signal },
+  apiFetch
+);
 
       if (Number(data.survey_id) !== Number(surveyId)) {
         throw new Error('The server returned a different survey.');
@@ -708,7 +719,8 @@ function ManageSurveys() {
     const label = nextStatus === 'Published' ? 'Publishing' : 'Closing';
 
     return runSurveyAction(survey, label, () =>
-      changeSurveyStatus(survey.survey_id, nextStatus)
+      // Change survey status
+changeSurveyStatus(survey.survey_id, nextStatus, apiFetch)
     );
   };
 
@@ -722,7 +734,7 @@ function ManageSurveys() {
     if (!confirmed) return;
 
     return runSurveyAction(survey, 'Deleting', () =>
-      deleteSurvey(survey.survey_id)
+      deleteSurvey(survey.survey_id, apiFetch)
     );
   };
 
@@ -1245,22 +1257,30 @@ function ManageSurveys() {
 
                     {/* Eligible Students */}
 
-                    <td className="px-3 py-3.5 text-center text-sm text-gray-400">
-                      —
+                    <td className="px-3 py-3.5 text-center text-sm font-medium text-[#263D32]">
+                      {Number.isFinite(Number(survey.eligible_students))
+                        ? Number(survey.eligible_students)
+                        : 0}
                     </td>
 
 
                     {/* Responses */}
 
-                    <td className="px-3 py-3.5 text-center text-sm text-gray-400">
-                      —
+                    <td className="px-3 py-3.5 text-center text-sm font-medium text-[#263D32]">
+                      {Number.isFinite(Number(survey.responses))
+                        ? Number(survey.responses)
+                        : 0}
                     </td>
 
 
                     {/* Response Rate */}
 
-                    <td className="px-3 py-3.5 text-center text-sm text-gray-400">
-                      —
+                    <td className="px-3 py-3.5 text-center text-sm font-medium text-[#263D32]">
+                      {survey.response_rate === null
+                        ? 'No eligible students'
+                        : Number.isFinite(Number(survey.response_rate))
+                          ? `${Number(survey.response_rate)}%`
+                          : '—'}
                     </td>
 
 

@@ -1,16 +1,8 @@
-
 const express = require('express');
 const router = express.Router();
-<<<<<<< Updated upstream
-=======
-const authenticateToken = require('../../shared/middleware/authenticateToken')
-    .createAuthenticateToken({
-        db: require('../config/db'),
-        sessionStore: require('../models/analyticsAuthModel'),
-        userStore: require('../models/analyticsAuthModel'),
-    });
+
+const authenticateToken = require('../../shared/middleware/authenticateToken');
 const authorizeRole = require('../../shared/middleware/authorizeRole');
->>>>>>> Stashed changes
 
 const {
     getOverview,
@@ -22,6 +14,8 @@ const {
     getRatingDistribution,
     getResponseRates
 } = require('../controllers/analyticsController');
+
+router.use(authenticateToken, authorizeRole('Admin', 'Instructor'));
 
 // Overall Analytics
 router.get('/overview', getOverview);
@@ -41,10 +35,10 @@ router.get('/instructor-performance', getInstructorPerformance);
 // Recent Feedback
 router.get('/recent-feedback', getRecentFeedback);
 
-// Rating Distribution (count of answers for each rating 1-5)
+// Rating Distribution
 router.get('/rating-distribution', getRatingDistribution);
 
-// Response Rates (enrolled vs. participated students per survey, counts only)
+// Response Rates
 router.get('/response-rates', getResponseRates);
 
 module.exports = router;

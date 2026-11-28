@@ -1,6 +1,9 @@
 
 const pool = require("../../database/db");
 
+const CAIRO_LOCAL_NOW = "(CURRENT_TIMESTAMP AT TIME ZONE 'Africa/Cairo')";
+const CAIRO_LOCAL_DATE = `(${CAIRO_LOCAL_NOW})::date`;
+
 // Get courses in which the authenticated student is enrolled.
 async function getEnrolledCourses(studentId, db = pool) {
   const query = `
@@ -16,8 +19,8 @@ async function getEnrolledCourses(studentId, db = pool) {
       ) AS instructor_name,
       COUNT(DISTINCT s.survey_id) FILTER (
         WHERE s.status = 'Published'
-          AND s.opening_date <= CURRENT_TIMESTAMP
-          AND s.closing_date > CURRENT_TIMESTAMP
+          AND s.opening_date::date <= ${CAIRO_LOCAL_DATE}
+          AND ${CAIRO_LOCAL_NOW} < (s.closing_date::date + 1)::timestamp
           AND NOT EXISTS (
             SELECT 1
             FROM participation p
@@ -86,8 +89,8 @@ async function getAvailableSurveys(studentId, db = pool) {
 
     WHERE
       s.status = 'Published'
-      AND s.opening_date <= CURRENT_TIMESTAMP
-      AND s.closing_date > CURRENT_TIMESTAMP
+      AND s.opening_date::date <= ${CAIRO_LOCAL_DATE}
+      AND ${CAIRO_LOCAL_NOW} < (s.closing_date::date + 1)::timestamp
 
       AND EXISTS (
         SELECT 1
@@ -148,8 +151,8 @@ async function getSurveyById(surveyId, studentId, db = pool) {
     WHERE
       s.survey_id = $1
       AND s.status = 'Published'
-      AND s.opening_date <= CURRENT_TIMESTAMP
-      AND s.closing_date > CURRENT_TIMESTAMP
+      AND s.opening_date::date <= ${CAIRO_LOCAL_DATE}
+      AND ${CAIRO_LOCAL_NOW} < (s.closing_date::date + 1)::timestamp
 
       AND EXISTS (
         SELECT 1
@@ -192,7 +195,7 @@ async function getSurveyById(surveyId, studentId, db = pool) {
 
     WHERE survey_id = $1
 
-    ORDER BY display_order ASC;
+    ORDER BY display_order ASC, question_id ASC;
   `;
 
   const questionsResult = await db.query(questionsQuery, [
@@ -233,8 +236,8 @@ async function getSurveySubmissionStatus(surveyId, studentId, db = pool) {
 
       (
         s.status = 'Published'
-        AND s.opening_date <= CURRENT_TIMESTAMP
-        AND s.closing_date > CURRENT_TIMESTAMP
+        AND s.opening_date::date <= ${CAIRO_LOCAL_DATE}
+        AND ${CAIRO_LOCAL_NOW} < (s.closing_date::date + 1)::timestamp
       ) AS is_open
 
     FROM surveys s

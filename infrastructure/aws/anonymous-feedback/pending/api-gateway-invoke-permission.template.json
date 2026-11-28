@@ -1,0 +1,8 @@
+{
+  "_comment": "Resource-based permission to ADD TO AnonymousFeedbackLambda (lambda add-permission), allowing only the course-feedback HTTP API to invoke it. Template only - not created.",
+  "FunctionName": "AnonymousFeedbackLambda",
+  "StatementId": "AllowCourseFeedbackHttpApiInvoke",
+  "Action": "lambda:InvokeFunction",
+  "Principal": "apigateway.amazonaws.com",
+  "SourceArn": "arn:aws:execute-api:${AWS_REGION}:${AWS_ACCOUNT_ID}:${HTTP_API_ID}/*/*/api/*"
+}

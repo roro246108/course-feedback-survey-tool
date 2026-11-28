@@ -1,6 +1,9 @@
 
 const pool = require("../../database/db");
 
+const CAIRO_LOCAL_NOW = "(CURRENT_TIMESTAMP AT TIME ZONE 'Africa/Cairo')";
+const CAIRO_LOCAL_DATE = `(${CAIRO_LOCAL_NOW})::date`;
+
 // Get recent feedback submissions for a student
 async function getRecentSubmissions(studentId, db = pool) {
   const query = `
@@ -43,8 +46,8 @@ async function getDashboardStats(studentId, db = pool) {
           ON ci.course_instructor_id = s.course_instructor_id
         WHERE e.student_id = $1
           AND s.status = 'Published'
-          AND s.opening_date <= CURRENT_TIMESTAMP
-          AND s.closing_date > CURRENT_TIMESTAMP
+          AND s.opening_date::date <= ${CAIRO_LOCAL_DATE}
+          AND ${CAIRO_LOCAL_NOW} < (s.closing_date::date + 1)::timestamp
           AND NOT EXISTS (
             SELECT 1
             FROM participation p

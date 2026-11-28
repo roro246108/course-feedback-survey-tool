@@ -5,13 +5,33 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "test": "node --test survey-management/handlers/surveyHandler.test.js",
+    "test:anonymous-feedback": "node --test tests/feedbackService.test.js tests/eventPublisher.test.js tests/commentProcessor.test.js tests/surveyManagementClient.test.js tests/anonymousFeedbackLambda.test.js tests/anonymousFeedbackAuth.test.js tests/anonymousFeedbackInfrastructure.test.js tests/rateLimitMiddleware.test.js tests/anonymousFeedbackDatabase.test.js tests/studentSideModels.test.js",
+    "package:anonymous-feedback": "node scripts/packageAnonymousFeedbackLambda.js",
+    "aws:render:anonymous-feedback": "node scripts/renderAnonymousFeedbackAwsTemplates.js"
     "test": "node --test survey-management/handlers/surveyHandler.test.js"
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test survey-management/handlers/surveyHandler.test.js",
+    "test:survey": "node --test survey-management/handlers/surveyHandler.test.js tests/surveyManagementLambda.test.js tests/surveyLifecycleEvents.test.js tests/surveyEligibility.test.js tests/surveyLambdaRuntime.test.js tests/surveyReminderLambda.test.js tests/surveyReminderDateUtils.test.js tests/surveyReminderModel.test.js tests/surveyReminderService.test.js tests/surveyReminderTemplate.test.js tests/brevoEmailService.test.js tests/brevoIntegrationScript.test.js",
+    "test:survey:neon": "node scripts/runSurveyNeonIntegrationTests.js"
+
   },
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@aws-sdk/client-eventbridge": "^3.1168.0",
+    "cors": "^2.8.6",
+    "@aws-sdk/client-eventbridge": "^3.1179.0",
     "@aws-sdk/client-lambda": "^3.1178.0",
+    "@aws-sdk/client-secrets-manager": "^3.1179.0",
+    "argon2": "^0.45.2",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+
+    "@aws-sdk/client-lambda": "^3.1178.0",
+    "@aws-sdk/client-secrets-manager": "^3.1168.0",
     "argon2": "^0.45.2",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
@@ -20,12 +40,10 @@
     "express-rate-limit": "^8.7.5",
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
+    "nodemailer": "^10.6.1",
     "pg": "^8.23.1",
     "resend": "^6.39.0",
+    "serverless-http": "^4.0.0",
     "zod": "^4.6.7"
-    "cors": "^2.8.6",
-    "dotenv": "^18.0.10",
-    "express": "^5.3.0",
-    "pg": "^8.23.1"
   }
 }
