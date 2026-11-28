@@ -1,0 +1,17 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PublishFeedbackSubmittedToCourseFeedbackBus",
+      "Effect": "Allow",
+      "Action": "events:PutEvents",
+      "Resource": "arn:aws:events:${AWS_REGION}:${AWS_ACCOUNT_ID}:event-bus/course-feedback-events",
+      "Condition": {
+        "StringEquals": {
+          "events:source": "course-feedback.anonymous-feedback",
+          "events:detail-type": "FeedbackSubmitted"
+        }
+      }
+    }
+  ]
+}

@@ -4,6 +4,9 @@ const crypto = require("crypto");
 const feedbackModel = require("../models/feedbackModel");
 const surveyManagementClient = require("../integrations/surveyManagementClient");
 const eventPublisher = require("../integrations/eventPublisher");
+const { sanitizeText, processComment } = require("./commentProcessor");
+const { createAnonymousReceipt } = require("./receiptService");
+const logger = require("../utils/logger");
 
 // ======================================
 // Errors and Helpers
@@ -32,188 +35,8 @@ function createPayloadHash(payload, idempotencyKey) {
     .digest("hex");
 }
 
-// ======================================
-// PII Redaction
-// ======================================
-
-// These are rule-based patterns, not a complete PII detector.
-// Names and other context-dependent personal details may not be detected.
-function redactPersonalInformation(value) {
-  if (typeof value !== "string") {
-    return value;
-  }
-
-  // Redact recognized patterns only; preserve surrounding feedback verbatim.
-  let redacted = value.replace(
-    /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,
-    "[REDACTED_EMAIL]"
-  );
-
-  // Normalize Arabic-Indic and Eastern Arabic-Indic numerals only in a
-  // temporary matching copy. Their code points are one UTF-16 unit each, so
-  // match offsets still address the original feedback correctly.
-  const normalizeDigits = (text) => text.replace(/[٠-٩۰-۹]/g, (digit) => {
-    const codePoint = digit.codePointAt(0);
-    const start = codePoint >= 0x06f0 ? 0x06f0 : 0x0660;
-    return String(codePoint - start);
-  });
-  let normalizedDigits = normalizeDigits(redacted);
-
-  const redactMatches = (source, normalized, pattern, replacement) => {
-    const matches = [...normalized.matchAll(pattern)];
-
-    for (const match of matches.reverse()) {
-      source =
-        source.slice(0, match.index) +
-        replacement +
-        source.slice(match.index + match[0].length);
-    }
-
-    return source;
-  };
-
-  // Egyptian mobile formats, including optional international/local prefixes.
-  redacted = redactMatches(
-    redacted,
-    normalizedDigits,
-    /(?<!\d)(?:\+?20|0020|0)?1[0125]\d{8}(?!\d)/g,
-    "[REDACTED_PHONE]"
-  );
-  normalizedDigits = normalizeDigits(redacted);
-
-  // A 14-digit Egyptian national-ID-shaped value. This is a pattern match,
-  // not verification that the value is a valid issued national ID.
-  redacted = redactMatches(
-    redacted,
-    normalizedDigits,
-    /(?<!\d)\d{14}(?!\d)/g,
-    "[REDACTED_ID]"
-  );
-
-  return redacted;
-}
-
-// ======================================
-// Comment Processing
-// ======================================
-
-const POSITIVE_WORDS = [
-  "good",
-  "great",
-  "excellent",
-  "helpful",
-  "amazing",
-  "clear",
-  "ممتاز",
-  "ممتازة",
-  "كويس",
-  "جيد",
-  "رائع",
-  "مفيد",
-  "مفيدة",
-  "واضح",
-  "حلو",
-];
-
-const NEGATIVE_WORDS = [
-  "bad",
-  "poor",
-  "terrible",
-  "awful",
-  "confusing",
-  "unhelpful",
-  "مش كويس",
-  "سيء",
-  "وحش",
-  "صعب",
-  "غير مفيد",
-  "مش واضح",
-  "سيئ",
-];
-
-const ABUSIVE_WORDS = [
-  "idiot",
-  "stupid",
-  "damn",
-  "غبي",
-  "حمار",
-  "قذر",
-];
-
-function containsKeyword(text, keywords) {
-  const normalizedText = text.toLowerCase();
-
-  return keywords.some((word) => {
-    const escapedWord = word.replace(
-      /[.*+?^${}()|[\]\\]/g,
-      "\\$&"
-    );
-
-    const pattern = new RegExp(
-      `(^|[^\\p{L}\\p{N}])${escapedWord}($|[^\\p{L}\\p{N}])`,
-      "iu"
-    );
-
-    return pattern.test(normalizedText);
-  });
-}
-
-function analyzeSentiment(text) {
-  const positive = containsKeyword(text, POSITIVE_WORDS);
-  const negative = containsKeyword(text, NEGATIVE_WORDS);
-
-  if (positive && !negative) {
-    return "Positive";
-  }
-
-  if (negative && !positive) {
-    return "Negative";
-  }
-
-  return "Neutral";
-}
-
-function processComment(value) {
-  const redactedText = redactPersonalInformation(value);
-
-  return {
-    text: redactedText,
-    sentiment: analyzeSentiment(redactedText),
-    isAbusive: containsKeyword(redactedText, ABUSIVE_WORDS),
-  };
-}
-
-// ======================================
-// Text Sanitization
-// ======================================
-
-function sanitizeText(value) {
-  if (value === undefined || value === null) {
-    return null;
-  }
-
-  if (typeof value !== "string") {
-    throw createError(
-      "Text answer must be a string.",
-      400,
-      "INVALID_ANSWER_TYPE"
-    );
-  }
-
-  const sanitized = value
-    .replace(/\0/g, "")
-    .trim();
-
-  if (sanitized.length > 2000) {
-    throw createError(
-      "Text answer cannot exceed 2000 characters.",
-      400,
-      "TEXT_ANSWER_TOO_LONG"
-    );
-  }
-
-  return sanitized;
-}
+// Sanitization, PII redaction, sentiment and abuse rules live in
+// commentProcessor.js so each stage can be replaced independently.
 
 // ======================================
 // Normalize Answers
@@ -485,6 +308,22 @@ async function submitFeedback({
     normalizedIdempotencyKey
   );
 
+  // 5. Remote eligibility (SurveyManagementLambda) is resolved before the
+  //    transaction so no network call happens while the survey row is
+  //    locked. Errors are captured, not thrown, so an idempotent replay of
+  //    an already-recorded submission still succeeds when the remote
+  //    service is down; the error is raised only for a new submission.
+  let remoteEligibility = null;
+
+  if (surveyManagementClient.requiresPreTransactionCheck()) {
+    remoteEligibility = await surveyManagementClient
+      .checkStudentEligibility(parsedSurveyId, parsedStudentId)
+      .then(
+        (eligible) => ({ eligible }),
+        (error) => ({ error })
+      );
+  }
+
   try {
     // Run the full submission decision and writes in one transaction.
     const transactionResult =
@@ -532,14 +371,25 @@ async function submitFeedback({
           };
         }
 
-        // Use the transaction connection so enrollment is checked without a
-        // process-local cache that could retain stale eligibility.
-        const isEligible =
-          await surveyManagementClient.checkStudentEligibility(
-            parsedSurveyId,
-            parsedStudentId,
-            client
-          );
+        // Local provider: use the transaction connection so enrollment is
+        // checked without a process-local cache that could retain stale
+        // eligibility. Remote provider: use the pre-transaction result.
+        let isEligible;
+
+        if (remoteEligibility) {
+          if (remoteEligibility.error) {
+            throw remoteEligibility.error;
+          }
+
+          isEligible = remoteEligibility.eligible;
+        } else {
+          isEligible =
+            await surveyManagementClient.checkStudentEligibility(
+              parsedSurveyId,
+              parsedStudentId,
+              client
+            );
+        }
 
         if (!isEligible) {
           throw createError(
@@ -650,26 +500,42 @@ async function submitFeedback({
         };
       });
 
-    // 7. Publish the local event only after the transaction commits.
+    // 7. Publish only after the transaction commits, and only for a new
+    //    submission (a replay must not double-count in analytics).
+    let eventPublished = null;
+
     if (!transactionResult.alreadyProcessed) {
       try {
-        eventPublisher.publishFeedbackSubmitted({
+        await eventPublisher.publishFeedbackSubmitted({
           surveyId: transactionResult.surveyId,
           answerCount: transactionResult.answerCount,
           sentimentSummary: transactionResult.sentimentSummary,
           flaggedCommentCount: transactionResult.flaggedCommentCount,
         });
+        eventPublished = true;
       } catch (eventError) {
-        // The database transaction has already committed.
-        // Do not tell the student that submission failed.
-        // Event delivery will need a durable outbox/SQS integration
-        // when the team integrates the deployed services.
+        // The feedback is already committed, so the student is told it
+        // succeeded. Without a transactional outbox this event is lost;
+        // the error is logged and counted so it can be alerted on and
+        // reconciled from the database.
+        eventPublished = false;
+        logger.error("event.publish_failed", {
+          surveyId: transactionResult.surveyId,
+          error: logger.serializeError(eventError),
+          eventBridgeErrorCode: eventError?.eventBridgeErrorCode,
+        });
+        logger.metric("EventPublishFailed");
       }
     }
 
     return {
       surveyId: transactionResult.surveyId,
       alreadyProcessed: transactionResult.alreadyProcessed,
+      eventPublished,
+      receipt: createAnonymousReceipt(
+        transactionResult.surveyId,
+        normalizedIdempotencyKey
+      ),
       message: transactionResult.message,
     };
   } catch (error) {

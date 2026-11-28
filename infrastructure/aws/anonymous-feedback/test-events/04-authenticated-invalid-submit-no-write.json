@@ -1,0 +1,25 @@
+{
+  "version": "2.0",
+  "routeKey": "$default",
+  "rawPath": "/api/feedback/submit",
+  "rawQueryString": "",
+  "headers": {
+    "content-type": "application/json",
+    "authorization": "Bearer PASTE_A_FRESH_STUDENT_ACCESS_TOKEN_HERE_IN_THE_AWS_CONSOLE_ONLY",
+    "idempotency-key": "console-test-key-0001"
+  },
+  "requestContext": {
+    "http": {
+      "method": "POST",
+      "path": "/api/feedback/submit",
+      "protocol": "HTTP/1.1",
+      "sourceIp": "198.51.100.10",
+      "userAgent": "lambda-console-test"
+    },
+    "requestId": "console-test",
+    "routeKey": "$default",
+    "stage": "$default"
+  },
+  "body": "{\"survey_id\":1,\"answers\":[]}",
+  "isBase64Encoded": false
+}

@@ -1,0 +1,22 @@
+{
+  "version": "2.0",
+  "routeKey": "$default",
+  "rawPath": "/api/feedback/health",
+  "rawQueryString": "",
+  "headers": {
+    "content-type": "application/json"
+  },
+  "requestContext": {
+    "http": {
+      "method": "GET",
+      "path": "/api/feedback/health",
+      "protocol": "HTTP/1.1",
+      "sourceIp": "198.51.100.10",
+      "userAgent": "lambda-console-test"
+    },
+    "requestId": "console-test",
+    "routeKey": "$default",
+    "stage": "$default"
+  },
+  "isBase64Encoded": false
+}

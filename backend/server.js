@@ -13,10 +13,8 @@ const cors = require("cors");
 const cookieParser = require("cookie-parser");
 const helmet = require("helmet");
 
-// Anonymous Feedback Routes
-const dashboardRoutes = require("./anonymous-feedback/routes/dashboardRoutes");
-const feedbackRoutes = require("./anonymous-feedback/routes/feedbackRoutes");
-const studentSurveyRoutes = require("./anonymous-feedback/routes/studentSurveyRoutes");
+// Anonymous Feedback Routes (same registration is used by the Lambda app)
+const { registerAnonymousFeedbackRoutes } = require("./anonymous-feedback/routes");
 
 // Authentication Routes
 const authRoutes = require("./authentication/routes/authRoutes");
@@ -55,9 +53,7 @@ app.use("/api/auth", authRoutes);
 
 
 app.use("/api/admin", adminUserRoutes);
-app.use("/api/feedback/dashboard", dashboardRoutes);
-app.use("/api/student", studentSurveyRoutes);
-app.use("/api", feedbackRoutes);
+registerAnonymousFeedbackRoutes(app);
 app.use("/api/dashboard", surveyDashboardRoutes);
 app.use("/api/surveys", surveyRoutes);
 app.use("/api/analytics", analyticsRoutes);

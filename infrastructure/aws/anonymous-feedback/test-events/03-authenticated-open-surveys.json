@@ -1,0 +1,23 @@
+{
+  "version": "2.0",
+  "routeKey": "$default",
+  "rawPath": "/api/student/surveys",
+  "rawQueryString": "",
+  "headers": {
+    "content-type": "application/json",
+    "authorization": "Bearer PASTE_A_FRESH_STUDENT_ACCESS_TOKEN_HERE_IN_THE_AWS_CONSOLE_ONLY"
+  },
+  "requestContext": {
+    "http": {
+      "method": "GET",
+      "path": "/api/student/surveys",
+      "protocol": "HTTP/1.1",
+      "sourceIp": "198.51.100.10",
+      "userAgent": "lambda-console-test"
+    },
+    "requestId": "console-test",
+    "routeKey": "$default",
+    "stage": "$default"
+  },
+  "isBase64Encoded": false
+}

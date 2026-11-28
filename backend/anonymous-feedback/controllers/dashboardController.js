@@ -1,5 +1,6 @@
 
 const dashboardService = require("../services/dashboardService");
+const logger = require("../utils/logger");
 
 // Get recent submissions for the dashboard
 async function getRecentSubmissions(req, res) {
@@ -23,7 +24,7 @@ async function getRecentSubmissions(req, res) {
     });
 
   } catch (error) {
-    console.error("Error fetching recent submissions:", error.message);
+    logger.error("Error fetching recent submissions", { requestId: req.requestId, error: logger.serializeError(error) });
 
     return res.status(500).json({
       success: false,
@@ -52,7 +53,7 @@ async function getDashboardStats(req, res) {
     });
 
   } catch (error) {
-    console.error("Error fetching dashboard statistics:", error.message);
+    logger.error("Error fetching dashboard statistics", { requestId: req.requestId, error: logger.serializeError(error) });
 
     return res.status(500).json({
       success: false,

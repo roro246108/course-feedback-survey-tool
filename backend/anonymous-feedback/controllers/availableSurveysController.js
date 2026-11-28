@@ -1,5 +1,6 @@
 
 const availableSurveysService = require("../services/availableSurveysService");
+const logger = require("../utils/logger");
 
 function getAuthenticatedStudentId(req) {
   return req.user?.user_id;
@@ -32,7 +33,7 @@ async function getEnrolledCourses(req, res) {
       data: courses,
     });
   } catch (error) {
-    console.error("Error fetching enrolled courses:", error);
+    logger.error("Error fetching enrolled courses", { requestId: req.requestId, error: logger.serializeError(error) });
     return res.status(500).json({
       success: false,
       message: "Failed to fetch enrolled courses.",
@@ -61,7 +62,7 @@ async function getAvailableSurveys(req, res) {
       data: surveys,
     });
   } catch (error) {
-    console.error("Error fetching available surveys:", error);
+    logger.error("Error fetching available surveys", { requestId: req.requestId, error: logger.serializeError(error) });
 
     return res.status(500).json({
       success: false,
@@ -108,7 +109,7 @@ async function getSurveyById(req, res) {
       data: survey,
     });
   } catch (error) {
-    console.error("Error fetching survey details:", error);
+    logger.error("Error fetching survey details", { requestId: req.requestId, error: logger.serializeError(error) });
 
     return res.status(500).json({
       success: false,
@@ -155,7 +156,7 @@ async function getSurveySubmissionStatus(req, res) {
       data: status,
     });
   } catch (error) {
-    console.error("Error checking survey submission status:", error);
+    logger.error("Error checking survey submission status", { requestId: req.requestId, error: logger.serializeError(error) });
 
     return res.status(500).json({
       success: false,
