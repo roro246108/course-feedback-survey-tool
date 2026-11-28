@@ -1,0 +1,21 @@
+{
+  "version": "2.0",
+  "routeKey": "$default",
+  "rawPath": "/api/analytics/overview",
+  "rawQueryString": "",
+  "headers": {
+    "accept": "application/json",
+    "origin": "http://localhost:5173"
+  },
+  "requestContext": {
+    "http": {
+      "method": "GET",
+      "path": "/api/analytics/overview",
+      "protocol": "HTTP/1.1",
+      "sourceIp": "127.0.0.1",
+      "userAgent": "lab-test-event"
+    },
+    "stage": "$default"
+  },
+  "isBase64Encoded": false
+}

@@ -1,5 +1,5 @@
 
-const pool = require('../../shared/config/db');
+const pool = require('../config/db');
 
 // ---------------------------------------------------------------------------
 // Counting rule (approved):

@@ -1,5 +1,5 @@
 
-const pool = require('../../shared/config/db');
+const pool = require('../config/db');
 
 // Approved counting rule (same as the analytics module): a response is a
 // submission with at least one rating or non-blank written answer; empty
