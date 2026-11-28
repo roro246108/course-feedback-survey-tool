@@ -1,5 +1,5 @@
 
-const pool = require('../../shared/config/db');
+const pool = require('../config/db');
 
 // A response is counted once if it contains at least one meaningful answer.
 const ANSWERED_SUBMISSIONS = `

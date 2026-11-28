@@ -1,6 +1,6 @@
-
 const express = require('express');
 const router = express.Router();
+
 const authenticateToken = require('../../shared/middleware/authenticateToken');
 const authorizeRole = require('../../shared/middleware/authorizeRole');
 
@@ -35,10 +35,10 @@ router.get('/instructor-performance', getInstructorPerformance);
 // Recent Feedback
 router.get('/recent-feedback', getRecentFeedback);
 
-// Rating Distribution (count of answers for each rating 1-5)
+// Rating Distribution
 router.get('/rating-distribution', getRatingDistribution);
 
-// Response Rates (enrolled vs. participated students per survey, counts only)
+// Response Rates
 router.get('/response-rates', getResponseRates);
 
 module.exports = router;
