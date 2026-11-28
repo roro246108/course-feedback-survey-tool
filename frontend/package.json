@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:floci": "vite --mode floci",
     "build": "vite build",
     "lint": "oxlint",
+    "test": "node --test src/services/feedbackService.test.js src/services/reportService.test.js src/config/api.test.js",
     "preview": "vite preview"
   },
   "dependencies": {

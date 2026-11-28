@@ -7,13 +7,11 @@ import {
   useState,
 } from "react";
 
+import { AUTH_API_URL } from "../config/api";
+
 const AuthContext = createContext(null);
 
-const API_URL = (
-  import.meta.env.VITE_API_URL || "http://localhost:5000"
-).replace(/\/+$/, "");
-
-const AUTH_URL = `${API_URL}/api/auth`;
+const AUTH_URL = AUTH_API_URL;
 
 // Share simultaneous CSRF and refresh requests.
 let csrfRequestPromise = null;

@@ -448,6 +448,36 @@ const getResponseRates = async ({
 };
 
 
+// Surveys visible for the given filters (used to scope sentiment summaries
+// and reports). Only identifiers, titles and labels; no student data.
+const getSurveysInScope = async ({ courseId, semesterId, instructorId } = {}) => {
+    const result = await pool.query(`
+        SELECT
+            s.survey_id,
+            s.title AS survey_title,
+            s.status,
+            c.course_id,
+            c.course_code,
+            c.course_name,
+            sem.semester_id,
+            sem.semester_name,
+            sem.academic_year,
+            ci.instructor_id
+        FROM surveys s
+        INNER JOIN course_instructors ci
+            ON ci.course_instructor_id = s.course_instructor_id
+        INNER JOIN courses c ON c.course_id = ci.course_id
+        INNER JOIN semesters sem ON sem.semester_id = ci.semester_id
+        WHERE ($1::int IS NULL OR ci.course_id = $1)
+          AND ($2::int IS NULL OR ci.semester_id = $2)
+          AND ($3::int IS NULL OR ci.instructor_id = $3)
+          AND s.status IN ('Published', 'Closed')
+        ORDER BY sem.start_date ASC, c.course_code ASC, s.survey_id ASC
+    `, [toParam(courseId), toParam(semesterId), toParam(instructorId)]);
+
+    return result.rows;
+};
+
 // Existence checks for filter values
 const EXISTS_QUERIES = {
     course: `
@@ -491,5 +521,6 @@ module.exports = {
     countAnsweredSubmissions,
     getRatingDistribution,
     getResponseRates,
+    getSurveysInScope,
     entityExists
 };

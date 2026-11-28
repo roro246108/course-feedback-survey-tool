@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import '../../App.css';
 
-const API_URL = 'http://localhost:5000/api/analytics';
+import { ANALYTICS_API_URL as API_URL } from '../../config/api';
 
 // Number of recent comments requested from the API
 const COMMENT_LIMIT = 10;

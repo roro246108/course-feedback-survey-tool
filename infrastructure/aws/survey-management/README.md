@@ -4,6 +4,14 @@
 > resources were created.** The commands below are future instructions for
 > whoever is authorised to deploy. They were not run.
 
+> **Superseded for deployment.** The whole system (all five Lambdas, the shared
+> HTTP API, EventBridge, IAM, CloudWatch, S3 + CloudFront) is now defined in
+> [`infrastructure/aws/template.yaml`](../template.yaml), built from the shared
+> package `backend/dist/lambda-package` (`npm run package:lambdas`). Its header
+> holds the deployment checklist. This file is kept for the Survey Management / Survey Reminder
+> rationale (permissions, secrets, monitoring); where its commands differ, the
+> template wins.
+
 Scope: `SurveyManagementLambda`, `SurveyReminderLambda`, their API Gateway
 routes, the reminder schedule, permission to publish `SurveyPublished` and
 `SurveyClosed`, their IAM roles, log groups, alarms and secret references.
@@ -21,8 +29,8 @@ Other teams' Lambdas, roles, queues, rules and buckets are **not** defined here.
 
 Two automated tests check this configuration against the code. One confirms
 the template's 18 `RouteKey`s match the Lambda route table
-(`backend/tests/surveyLambdaRuntime.test.js`). The other confirms the event
-schema matches the built events (`backend/tests/surveyLifecycleEvents.test.js`).
+(`backend/tests/infrastructureTemplate.test.js`). The other confirms the event
+schema matches the built events (same test file).
 
 ## Least privilege summary
 
@@ -101,7 +109,7 @@ and event bus.
    ```
 7. Give the `SurveyManagementFunctionArn` output to the Anonymous Feedback
    owner, and the event contract to the Analytics owner
-   (`docs/SURVEY_MANAGEMENT_INTEGRATION.md`).
+   (`eventbridge/survey-lifecycle-event.schema.json`).
 
 ## Monitoring
 

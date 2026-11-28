@@ -8,6 +8,10 @@ const { test } = require('node:test');
 const TEST_SECRET = randomBytes(32).toString('hex');
 process.env.ACCESS_TOKEN_SECRET = TEST_SECRET;
 process.env.FRONTEND_URL = 'http://localhost:5173';
+// Isolated from backend/.env: a non-routable analytics_readonly URL. Every
+// test that reaches the database replaces the pool's query method first.
+process.env.DATABASE_URL = 'postgresql://analytics_readonly:unused@127.0.0.1:9/analytics_test';
+delete process.env.ANALYTICS_DATABASE_URL;
 
 const jwt = require('jsonwebtoken');
 const analyticsDb = require('../config/db');

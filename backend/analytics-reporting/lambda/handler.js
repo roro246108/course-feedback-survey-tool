@@ -1,6 +1,20 @@
 const { randomUUID } = require('crypto');
 const { Readable } = require('stream');
-const app = require('./app');
+const { createRuntimeConfigLoader } = require('../../survey-management/lambda/runtimeConfig');
+
+// In AWS, SECRETS_ARN names this Lambda's secret ({ DATABASE_URL,
+// ACCESS_TOKEN_SECRET }). It is read once per cold start, BEFORE ./app is
+// required, because app.js and tokenService.js read process.env at load.
+// Without SECRETS_ARN (local runs, tests) values come from the environment.
+const ALLOWED_SECRET_KEYS = Object.freeze(['DATABASE_URL', 'ACCESS_TOKEN_SECRET']);
+const REQUIRED_KEYS = Object.freeze(['DATABASE_URL', 'ACCESS_TOKEN_SECRET']);
+const configLoader = createRuntimeConfigLoader({ allowedKeys: ALLOWED_SECRET_KEYS });
+
+let app = null;
+const getApp = () => {
+    if (!app) app = require('./app');
+    return app;
+};
 
 function getRequest(event, requestId) {
     if (
@@ -54,6 +68,7 @@ function getRequest(event, requestId) {
     }
 
     const req = new Readable({ read() {} });
+    const app = getApp();
     Object.setPrototypeOf(req, app.request);
     Object.assign(req, {
         method: method.toUpperCase(),
@@ -90,6 +105,7 @@ function getRequest(event, requestId) {
 }
 
 function createResponse(req) {
+    const app = getApp();
     const res = Object.create(app.response);
     Object.assign(res, {
         app,
@@ -99,7 +115,9 @@ function createResponse(req) {
         statusMessage: '',
         _events: Object.create(null),
         _eventsCount: 0,
-        _headers: new Map(),
+        // Not "_headers": on Node 22 that is a deprecated OutgoingMessage accessor
+        // that calls getHeaders(), which would recurse forever.
+        _adapterHeaders: new Map(),
         _chunks: [],
         _ended: false,
     });
@@ -113,23 +131,23 @@ function createResponse(req) {
         if (this.headersSent) {
             throw new Error('Cannot set headers after the response has started.');
         }
-        this._headers.set(String(name).toLowerCase(), value);
+        this._adapterHeaders.set(String(name).toLowerCase(), value);
         return this;
     };
     res.getHeader = function getHeader(name) {
-        return this._headers.get(String(name).toLowerCase());
+        return this._adapterHeaders.get(String(name).toLowerCase());
     };
     res.getHeaders = function getHeaders() {
-        return Object.fromEntries(this._headers);
+        return Object.fromEntries(this._adapterHeaders);
     };
     res.getHeaderNames = function getHeaderNames() {
-        return [...this._headers.keys()];
+        return [...this._adapterHeaders.keys()];
     };
     res.hasHeader = function hasHeader(name) {
-        return this._headers.has(String(name).toLowerCase());
+        return this._adapterHeaders.has(String(name).toLowerCase());
     };
     res.removeHeader = function removeHeader(name) {
-        this._headers.delete(String(name).toLowerCase());
+        this._adapterHeaders.delete(String(name).toLowerCase());
     };
     res.appendHeader = function appendHeader(name, value) {
         const current = this.getHeader(name);
@@ -196,7 +214,7 @@ function toLambdaResponse(res) {
     const headers = {};
     let cookies = [];
 
-    for (const [name, value] of res._headers) {
+    for (const [name, value] of res._adapterHeaders) {
         if (name === 'set-cookie') {
             cookies = Array.isArray(value) ? value.map(String) : [String(value)];
         } else {
@@ -224,6 +242,41 @@ exports.handler = async function handler(event, context = {}) {
         ? event.requestContext.requestId
         : context.awsRequestId || randomUUID();
 
+    if (context && typeof context === 'object') {
+        context.callbackWaitsForEmptyEventLoop = false;
+    }
+
+    // SQS event source mapping: FeedbackSubmitted events (no database use).
+    const consumer = require('../events/feedbackEventConsumer');
+    if (consumer.isSqsEvent(event)) {
+        // Throwing here would retry the whole batch; per-message failures are
+        // reported in batchItemFailures instead.
+        return consumer.handleSqsBatch(event);
+    }
+
+    try {
+        await configLoader.load({ requiredKeys: [...REQUIRED_KEYS] });
+        getApp();
+    } catch (error) {
+        // Only the error type/code is logged, never configuration values.
+        console.error(JSON.stringify({
+            event: 'analytics_init_failed',
+            requestId,
+            errorType: error && error.name ? error.name : 'Error',
+            errorCode: error && typeof error.code === 'string' ? error.code : undefined,
+        }));
+        return {
+            statusCode: 503,
+            headers: { 'content-type': 'application/json' },
+            isBase64Encoded: false,
+            body: JSON.stringify({
+                success: false,
+                message: 'The analytics service is temporarily unavailable.',
+                requestId,
+            }),
+        };
+    }
+
     try {
         const req = getRequest(event, requestId);
         const res = createResponse(req);
@@ -231,7 +284,7 @@ exports.handler = async function handler(event, context = {}) {
             res.once('finish', () => resolve(toLambdaResponse(res)));
         });
 
-        app.handle(req, res);
+        getApp().handle(req, res);
         return await responseReady;
     } catch (error) {
         console.error(JSON.stringify({

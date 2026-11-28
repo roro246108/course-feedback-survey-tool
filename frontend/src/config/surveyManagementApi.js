@@ -1,20 +1,18 @@
-// Base URL for the Survey Management API only (surveys, questions, lifecycle
-// and the admin Survey Management dashboard).
+// Base URL for the Survey Management API (surveys, questions, lifecycle and
+// the admin Survey Management dashboard).
 //
-// VITE_SURVEY_MANAGEMENT_API_URL is the API Gateway HTTP API origin that
-// routes to SurveyManagementLambda, for example
-//   https://<api-id>.execute-api.<region>.amazonaws.com
-// When it is not set, each service keeps its existing Express URL, so local
-// development and other modules are unaffected.
+// All routes normally share one origin (src/config/api.js). Set
+// VITE_SURVEY_MANAGEMENT_API_URL only to send Survey Management calls to a
+// different origin, for example https://<api-id>.execute-api.<region>.amazonaws.com
 
 const trimTrailingSlashes = (value) => value.replace(/\/+$/, '');
 
 const configuredOrigin = import.meta.env?.VITE_SURVEY_MANAGEMENT_API_URL;
 
 export const resolveSurveyManagementApiBase = (
-  legacyApiBaseUrl,
+  defaultApiBaseUrl,
   origin = configuredOrigin
 ) =>
   origin && String(origin).trim()
     ? `${trimTrailingSlashes(String(origin).trim())}/api`
-    : trimTrailingSlashes(legacyApiBaseUrl);
+    : trimTrailingSlashes(defaultApiBaseUrl);

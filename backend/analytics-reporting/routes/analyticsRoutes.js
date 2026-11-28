@@ -1,7 +1,16 @@
 const express = require('express');
 const router = express.Router();
-
 const authenticateToken = require('../../shared/middleware/authenticateToken');
+
+
+// Session and user lookups go through the analytics_readonly connection and
+// select only the columns authentication needs (same as semesterComparisonRoutes).
+const authenticateToken = require('../../shared/middleware/authenticateToken')
+    .createAuthenticateToken({
+        db: require('../config/db'),
+        sessionStore: require('../models/analyticsAuthModel'),
+        userStore: require('../models/analyticsAuthModel'),
+    });
 const authorizeRole = require('../../shared/middleware/authorizeRole');
 
 const {
@@ -40,5 +49,7 @@ router.get('/rating-distribution', getRatingDistribution);
 
 // Response Rates
 router.get('/response-rates', getResponseRates);
+
+module.exports = router;
 
 module.exports = router;

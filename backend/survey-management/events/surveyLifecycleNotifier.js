@@ -11,7 +11,7 @@ const {
 // (SURVEY_EVENT_PUBLISH_FAILED) and reported to the caller as
 // { status: 'failed' } so the Lambda can expose it in a response header.
 // There is no outbox table (the schema must not change), so a failed event
-// is not retried automatically. See docs/SURVEY_MANAGEMENT_INTEGRATION.md.
+// is not retried automatically. Failures are logged as SURVEY_EVENT_PUBLISH_FAILED (CloudWatch metric filter).
 
 const createSurveyLifecycleNotifier = ({
     publisher,
