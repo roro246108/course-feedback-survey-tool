@@ -1,0 +1,14 @@
+{
+  "_comment": "Input of 'aws logs put-metric-filter --cli-input-json'. Counts error-level JSON log lines. Works because the Lambda writes every log line as bare JSON (see utils/logger.js). EMF metrics need no metric filter.",
+  "logGroupName": "/aws/lambda/AnonymousFeedbackLambda",
+  "filterName": "AnonymousFeedbackLambda-ErrorLogEvents",
+  "filterPattern": "{ $.level = \"error\" }",
+  "metricTransformations": [
+    {
+      "metricName": "ErrorLogEvents",
+      "metricNamespace": "CourseFeedback/AnonymousFeedback",
+      "metricValue": "1",
+      "unit": "Count"
+    }
+  ]
+}

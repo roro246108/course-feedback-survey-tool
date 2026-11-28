@@ -1,0 +1,14 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "VerifyEligibilityViaSurveyManagementOnly",
+      "Effect": "Allow",
+      "Action": "lambda:InvokeFunction",
+      "Resource": [
+        "arn:aws:lambda:${AWS_REGION}:${AWS_ACCOUNT_ID}:function:${SURVEY_MANAGEMENT_LAMBDA_NAME}",
+        "arn:aws:lambda:${AWS_REGION}:${AWS_ACCOUNT_ID}:function:${SURVEY_MANAGEMENT_LAMBDA_NAME}:*"
+      ]
+    }
+  ]
+}

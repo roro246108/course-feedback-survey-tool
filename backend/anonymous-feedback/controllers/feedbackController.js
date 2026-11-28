@@ -1,13 +1,21 @@
 
 const feedbackService = require("../services/feedbackService");
+const logger = require("../utils/logger");
 
 // ======================================
 // Handle Feedback Errors
 // ======================================
 
-function handleFeedbackError(error, res) {
-    // Log the error code only, not submitted feedback content.
-    console.error("Feedback request failed:", error.code || "UNKNOWN_ERROR");
+function handleFeedbackError(error, res, req) {
+    // Log error metadata only, never submitted content or student identity.
+    const requestId = req?.requestId;
+    const isClientError = Number(error?.statusCode) >= 400 && Number(error?.statusCode) < 500;
+
+    if (isClientError) {
+        logger.warn("feedback.request_rejected", { requestId, error: logger.serializeError(error) });
+    } else {
+        logger.error("feedback.request_failed", { requestId, error: logger.serializeError(error) });
+    }
 
     const errors = {
         SURVEY_NOT_FOUND: [
@@ -125,6 +133,10 @@ function handleFeedbackError(error, res) {
         "Failed to process feedback request."
     ];
 
+    logger.metric("FeedbackRejected", 1, {
+        ErrorCode: hasPublicError ? error.code : "INTERNAL_SERVER_ERROR"
+    });
+
     return res.status(status).json({
         success: false,
         message,
@@ -206,14 +218,32 @@ async function submitFeedback(req, res) {
         // 7. Return appropriate HTTP status
         const statusCode = result.alreadyProcessed ? 200 : 201;
 
+        logger.audit(
+            result.alreadyProcessed
+                ? "feedback.submission.replayed"
+                : "feedback.submission.recorded",
+            {
+                requestId: req.requestId,
+                surveyId: result.surveyId,
+                eventPublished: result.eventPublished
+            }
+        );
+        logger.metric(result.alreadyProcessed ? "FeedbackReplayed" : "FeedbackSubmitted");
+
+        // Explicit response allowlist: never return internal IDs.
         return res.status(statusCode).json({
             success: true,
             message: result.message,
-            data: result
+            data: {
+                surveyId: result.surveyId,
+                alreadyProcessed: result.alreadyProcessed,
+                receipt: result.receipt,
+                message: result.message
+            }
         });
 
     } catch (error) {
-        return handleFeedbackError(error, res);
+        return handleFeedbackError(error, res, req);
     }
 }
 
@@ -246,7 +276,7 @@ async function getStudentSubmissionMetadata(req, res) {
             data
         });
     } catch (error) {
-        return handleFeedbackError(error, res);
+        return handleFeedbackError(error, res, req);
     }
 }
 

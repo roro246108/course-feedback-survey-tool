@@ -1,0 +1,108 @@
+{
+  "widgets": [
+    {
+      "type": "text", "x": 0, "y": 0, "width": 24, "height": 2,
+      "properties": {
+        "markdown": "## AnonymousFeedbackLambda\nLambda metrics (AWS/Lambda) and application metrics (CourseFeedback/AnonymousFeedback, CloudWatch Embedded Metric Format). Logs contain no student identifiers or feedback text."
+      }
+    },
+    {
+      "type": "metric", "x": 0, "y": 2, "width": 8, "height": 6,
+      "properties": {
+        "title": "Invocations, errors, throttles",
+        "region": "${AWS_REGION}", "view": "timeSeries", "stat": "Sum", "period": 300,
+        "metrics": [
+          ["AWS/Lambda", "Invocations", "FunctionName", "AnonymousFeedbackLambda"],
+          [".", "Errors", ".", "."],
+          [".", "Throttles", ".", "."]
+        ]
+      }
+    },
+    {
+      "type": "metric", "x": 8, "y": 2, "width": 8, "height": 6,
+      "properties": {
+        "title": "Duration (ms)",
+        "region": "${AWS_REGION}", "view": "timeSeries", "period": 300,
+        "metrics": [
+          ["AWS/Lambda", "Duration", "FunctionName", "AnonymousFeedbackLambda", { "stat": "p50", "label": "p50" }],
+          ["...", { "stat": "p95", "label": "p95" }],
+          ["...", { "stat": "Maximum", "label": "max" }]
+        ],
+        "annotations": { "horizontal": [{ "label": "timeout", "value": 15000 }] }
+      }
+    },
+    {
+      "type": "metric", "x": 16, "y": 2, "width": 8, "height": 6,
+      "properties": {
+        "title": "Concurrent executions",
+        "region": "${AWS_REGION}", "view": "timeSeries", "stat": "Maximum", "period": 300,
+        "metrics": [["AWS/Lambda", "ConcurrentExecutions", "FunctionName", "AnonymousFeedbackLambda"]]
+      }
+    },
+    {
+      "type": "metric", "x": 0, "y": 8, "width": 8, "height": 6,
+      "properties": {
+        "title": "Feedback outcomes",
+        "region": "${AWS_REGION}", "view": "timeSeries", "stat": "Sum", "period": 300,
+        "metrics": [
+          ["CourseFeedback/AnonymousFeedback", "FeedbackSubmitted", "Service", "AnonymousFeedbackLambda"],
+          [".", "FeedbackReplayed", ".", "."],
+          [".", "FeedbackRejected", ".", "."],
+          [".", "RateLimited", ".", "."]
+        ]
+      }
+    },
+    {
+      "type": "metric", "x": 8, "y": 8, "width": 8, "height": 6,
+      "properties": {
+        "title": "Rejections by error code",
+        "region": "${AWS_REGION}", "view": "timeSeries", "stat": "Sum", "period": 300,
+        "metrics": [
+          [{ "expression": "SEARCH('{CourseFeedback/AnonymousFeedback,Service,ErrorCode} MetricName=\"FeedbackRejected\"', 'Sum', 300)", "id": "rejections", "label": "" }]
+        ]
+      }
+    },
+    {
+      "type": "metric", "x": 16, "y": 8, "width": 8, "height": 6,
+      "properties": {
+        "title": "Failures",
+        "region": "${AWS_REGION}", "view": "timeSeries", "stat": "Sum", "period": 300,
+        "metrics": [
+          ["CourseFeedback/AnonymousFeedback", "ServerError", "Service", "AnonymousFeedbackLambda"],
+          [".", "InitFailed", ".", "."],
+          [".", "EventPublishFailed", ".", "."],
+          [".", "EligibilityCheckFailed", ".", "."],
+          ["CourseFeedback/AnonymousFeedback", "ErrorLogEvents"]
+        ]
+      }
+    },
+    {
+      "type": "metric", "x": 0, "y": 14, "width": 8, "height": 6,
+      "properties": {
+        "title": "Eligibility (SurveyManagementLambda provider only)",
+        "region": "${AWS_REGION}", "view": "timeSeries", "stat": "Sum", "period": 300,
+        "metrics": [
+          ["CourseFeedback/AnonymousFeedback", "EligibilityCacheHit", "Service", "AnonymousFeedbackLambda"],
+          [".", "EligibilityRetry", ".", "."],
+          [".", "EligibilityCheckFailed", ".", "."]
+        ]
+      }
+    },
+    {
+      "type": "log", "x": 8, "y": 14, "width": 16, "height": 6,
+      "properties": {
+        "title": "Recent error and warning log lines",
+        "region": "${AWS_REGION}", "view": "table",
+        "query": "SOURCE '/aws/lambda/AnonymousFeedbackLambda' | fields @timestamp, level, message, requestId, error.code, error.name, reason\n| filter level = \"error\" or level = \"warn\"\n| sort @timestamp desc\n| limit 50"
+      }
+    },
+    {
+      "type": "log", "x": 0, "y": 20, "width": 24, "height": 6,
+      "properties": {
+        "title": "HTTP responses by path and status",
+        "region": "${AWS_REGION}", "view": "table",
+        "query": "SOURCE '/aws/lambda/AnonymousFeedbackLambda' | filter message = \"http.request\"\n| stats count(*) as requests, avg(durationMs) as avgMs, max(durationMs) as maxMs by method, path, statusCode\n| sort requests desc"
+      }
+    }
+  ]
+}

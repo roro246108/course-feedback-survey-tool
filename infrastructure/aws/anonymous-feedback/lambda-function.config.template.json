@@ -1,0 +1,25 @@
+{
+  "FunctionName": "AnonymousFeedbackLambda",
+  "Description": "Course Feedback Survey Tool - anonymous feedback submission (Express via serverless-http)",
+  "Runtime": "nodejs22.x",
+  "Architectures": ["x86_64"],
+  "Handler": "anonymous-feedback/lambda.handler",
+  "Role": "arn:aws:iam::${AWS_ACCOUNT_ID}:role/anonymous-feedback-role",
+  "MemorySize": 256,
+  "Timeout": 15,
+  "Environment": {
+    "Variables": {
+      "ANONYMOUS_FEEDBACK_SECRET_ID": "course-feedback/anonymous-feedback",
+      "FRONTEND_URL": "${FRONTEND_ORIGIN}",
+      "ELIGIBILITY_PROVIDER": "local-db",
+      "EVENT_PUBLISHER": "local",
+      "LOG_LEVEL": "info",
+      "DB_CONNECTION_TIMEOUT_MS": "5000",
+      "NODE_ENV": "production"
+    }
+  },
+  "LoggingConfig": {
+    "LogFormat": "Text",
+    "LogGroup": "/aws/lambda/AnonymousFeedbackLambda"
+  }
+}
