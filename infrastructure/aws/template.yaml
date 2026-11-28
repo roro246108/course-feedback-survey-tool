@@ -507,7 +507,7 @@ Resources:
     Properties:
       FunctionName: AuthenticationLambda
       Description: Login, refresh, logout, CSRF, invitations, verification, password reset, admin users.
-      Handler: authentication/lambda.handler
+      Handler: shared/observability/entrypoints/authentication.handler
       Role: !GetAtt AuthenticationRole.Arn
       MemorySize: 512 # argon2 hashing
       Timeout: 15
@@ -528,7 +528,7 @@ Resources:
     Properties:
       FunctionName: SurveyManagementLambda
       Description: Survey CRUD, questions, lifecycle events, eligibility (direct invoke) and admin dashboard.
-      Handler: survey-management/lambda/surveyManagementLambda.handler
+      Handler: shared/observability/entrypoints/surveyManagement.handler
       Role: !GetAtt SurveyManagementRole.Arn
       MemorySize: 512
       Timeout: 15
@@ -550,7 +550,7 @@ Resources:
     Properties:
       FunctionName: AnonymousFeedbackLambda
       Description: Available surveys, anonymous submission, student dashboard, FeedbackSubmitted events.
-      Handler: anonymous-feedback/lambda.handler
+      Handler: shared/observability/entrypoints/anonymousFeedback.handler
       Role: !GetAtt AnonymousFeedbackRole.Arn
       MemorySize: 256
       # Eligibility can take 3 x 2 s plus backoff before the submission runs.
@@ -575,7 +575,7 @@ Resources:
     Properties:
       FunctionName: AnalyticsReportingLambda
       Description: Read-only analytics, FeedbackSubmitted consumer (SQS), CSV reports in private S3.
-      Handler: analytics-reporting/lambda/handler.handler
+      Handler: shared/observability/entrypoints/analyticsReporting.handler
       Role: !GetAtt AnalyticsReportingRole.Arn
       MemorySize: 512
       Timeout: 15
@@ -603,7 +603,7 @@ Resources:
     Properties:
       FunctionName: SurveyReminderLambda
       Description: Daily 10:00 Africa/Cairo survey closing reminders via Brevo.
-      Handler: survey-reminders/lambdaHandler.handler
+      Handler: shared/observability/entrypoints/surveyReminder.handler
       Role: !GetAtt SurveyReminderRole.Arn
       MemorySize: 256
       Timeout: 300
@@ -1264,6 +1264,685 @@ Resources:
       Period: 300
       EvaluationPeriods: 1
       Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  # =========================================================================
+  # Logging & Monitoring: metrics from the structured JSON lines written by
+  # backend/shared/observability (same filters as
+  # infrastructure/floci/observability/setup-monitoring.sh). AWS/Lambda Errors
+  # counts only thrown exceptions; ServerErrors also counts 5xx answers.
+  # =========================================================================
+  ObservabilityInvocationsAuthenticationFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AuthenticationLogGroup
+      FilterName: cf-Invocations
+      FilterPattern: '{ $.event = "lambda.invocation" }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: Invocations
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityServerErrorsAuthenticationFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AuthenticationLogGroup
+      FilterName: cf-ServerErrors
+      FilterPattern: '{ ($.event = "lambda.invocation") && (($.outcome = "server_error") || ($.outcome = "exception")) }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: ServerErrors
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityFailedRequestsAuthenticationFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AuthenticationLogGroup
+      FilterName: cf-FailedRequests
+      FilterPattern: '{ ($.event = "lambda.invocation") && ($.statusCode >= 400) }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: FailedRequests
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityDurationAuthenticationFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AuthenticationLogGroup
+      FilterName: cf-Duration
+      FilterPattern: '{ ($.event = "lambda.invocation") && ($.durationMs >= 0) }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: Duration
+          MetricValue: '$.durationMs'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityAuthFailuresAuthenticationFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AuthenticationLogGroup
+      FilterName: cf-AuthFailures
+      FilterPattern: '{ $.event = "security.auth_failure" }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: AuthFailures
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityDatabaseFailuresAuthenticationFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AuthenticationLogGroup
+      FilterName: cf-DatabaseFailures
+      FilterPattern: '{ ($.event = "db.query_failed") || ($.event = "db.connection_failed") }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: DatabaseFailures
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityAuditEventsAuthenticationFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AuthenticationLogGroup
+      FilterName: cf-AuditEvents
+      FilterPattern: '{ $.logType = "audit" }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: AuditEvents
+          MetricValue: '1'
+          Dimensions:
+            - { Key: FunctionName, Value: $.service }
+            - { Key: Action, Value: $.action }
+            - { Key: Result, Value: $.result }
+
+  ObservabilityInvocationsSurveyManagementFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref SurveyManagementLogGroup
+      FilterName: cf-Invocations
+      FilterPattern: '{ $.event = "lambda.invocation" }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: Invocations
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityServerErrorsSurveyManagementFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref SurveyManagementLogGroup
+      FilterName: cf-ServerErrors
+      FilterPattern: '{ ($.event = "lambda.invocation") && (($.outcome = "server_error") || ($.outcome = "exception")) }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: ServerErrors
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityFailedRequestsSurveyManagementFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref SurveyManagementLogGroup
+      FilterName: cf-FailedRequests
+      FilterPattern: '{ ($.event = "lambda.invocation") && ($.statusCode >= 400) }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: FailedRequests
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityDurationSurveyManagementFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref SurveyManagementLogGroup
+      FilterName: cf-Duration
+      FilterPattern: '{ ($.event = "lambda.invocation") && ($.durationMs >= 0) }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: Duration
+          MetricValue: '$.durationMs'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityAuthFailuresSurveyManagementFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref SurveyManagementLogGroup
+      FilterName: cf-AuthFailures
+      FilterPattern: '{ $.event = "security.auth_failure" }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: AuthFailures
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityDatabaseFailuresSurveyManagementFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref SurveyManagementLogGroup
+      FilterName: cf-DatabaseFailures
+      FilterPattern: '{ ($.event = "db.query_failed") || ($.event = "db.connection_failed") }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: DatabaseFailures
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityAuditEventsSurveyManagementFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref SurveyManagementLogGroup
+      FilterName: cf-AuditEvents
+      FilterPattern: '{ $.logType = "audit" }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: AuditEvents
+          MetricValue: '1'
+          Dimensions:
+            - { Key: FunctionName, Value: $.service }
+            - { Key: Action, Value: $.action }
+            - { Key: Result, Value: $.result }
+
+  ObservabilityInvocationsAnonymousFeedbackFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AnonymousFeedbackLogGroup
+      FilterName: cf-Invocations
+      FilterPattern: '{ $.event = "lambda.invocation" }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: Invocations
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityServerErrorsAnonymousFeedbackFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AnonymousFeedbackLogGroup
+      FilterName: cf-ServerErrors
+      FilterPattern: '{ ($.event = "lambda.invocation") && (($.outcome = "server_error") || ($.outcome = "exception")) }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: ServerErrors
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityFailedRequestsAnonymousFeedbackFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AnonymousFeedbackLogGroup
+      FilterName: cf-FailedRequests
+      FilterPattern: '{ ($.event = "lambda.invocation") && ($.statusCode >= 400) }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: FailedRequests
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityDurationAnonymousFeedbackFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AnonymousFeedbackLogGroup
+      FilterName: cf-Duration
+      FilterPattern: '{ ($.event = "lambda.invocation") && ($.durationMs >= 0) }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: Duration
+          MetricValue: '$.durationMs'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityAuthFailuresAnonymousFeedbackFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AnonymousFeedbackLogGroup
+      FilterName: cf-AuthFailures
+      FilterPattern: '{ $.event = "security.auth_failure" }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: AuthFailures
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityDatabaseFailuresAnonymousFeedbackFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AnonymousFeedbackLogGroup
+      FilterName: cf-DatabaseFailures
+      FilterPattern: '{ ($.event = "db.query_failed") || ($.event = "db.connection_failed") }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: DatabaseFailures
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityAuditEventsAnonymousFeedbackFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AnonymousFeedbackLogGroup
+      FilterName: cf-AuditEvents
+      FilterPattern: '{ $.logType = "audit" }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: AuditEvents
+          MetricValue: '1'
+          Dimensions:
+            - { Key: FunctionName, Value: $.service }
+            - { Key: Action, Value: $.action }
+            - { Key: Result, Value: $.result }
+
+  ObservabilityInvocationsAnalyticsReportingFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AnalyticsReportingLogGroup
+      FilterName: cf-Invocations
+      FilterPattern: '{ $.event = "lambda.invocation" }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: Invocations
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityServerErrorsAnalyticsReportingFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AnalyticsReportingLogGroup
+      FilterName: cf-ServerErrors
+      FilterPattern: '{ ($.event = "lambda.invocation") && (($.outcome = "server_error") || ($.outcome = "exception")) }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: ServerErrors
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityFailedRequestsAnalyticsReportingFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AnalyticsReportingLogGroup
+      FilterName: cf-FailedRequests
+      FilterPattern: '{ ($.event = "lambda.invocation") && ($.statusCode >= 400) }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: FailedRequests
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityDurationAnalyticsReportingFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AnalyticsReportingLogGroup
+      FilterName: cf-Duration
+      FilterPattern: '{ ($.event = "lambda.invocation") && ($.durationMs >= 0) }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: Duration
+          MetricValue: '$.durationMs'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityAuthFailuresAnalyticsReportingFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AnalyticsReportingLogGroup
+      FilterName: cf-AuthFailures
+      FilterPattern: '{ $.event = "security.auth_failure" }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: AuthFailures
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityDatabaseFailuresAnalyticsReportingFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AnalyticsReportingLogGroup
+      FilterName: cf-DatabaseFailures
+      FilterPattern: '{ ($.event = "db.query_failed") || ($.event = "db.connection_failed") }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: DatabaseFailures
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityAuditEventsAnalyticsReportingFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AnalyticsReportingLogGroup
+      FilterName: cf-AuditEvents
+      FilterPattern: '{ $.logType = "audit" }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: AuditEvents
+          MetricValue: '1'
+          Dimensions:
+            - { Key: FunctionName, Value: $.service }
+            - { Key: Action, Value: $.action }
+            - { Key: Result, Value: $.result }
+
+  ObservabilityInvocationsSurveyReminderFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref SurveyReminderLogGroup
+      FilterName: cf-Invocations
+      FilterPattern: '{ $.event = "lambda.invocation" }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: Invocations
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityServerErrorsSurveyReminderFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref SurveyReminderLogGroup
+      FilterName: cf-ServerErrors
+      FilterPattern: '{ ($.event = "lambda.invocation") && (($.outcome = "server_error") || ($.outcome = "exception")) }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: ServerErrors
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityFailedRequestsSurveyReminderFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref SurveyReminderLogGroup
+      FilterName: cf-FailedRequests
+      FilterPattern: '{ ($.event = "lambda.invocation") && ($.statusCode >= 400) }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: FailedRequests
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityDurationSurveyReminderFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref SurveyReminderLogGroup
+      FilterName: cf-Duration
+      FilterPattern: '{ ($.event = "lambda.invocation") && ($.durationMs >= 0) }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: Duration
+          MetricValue: '$.durationMs'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityAuthFailuresSurveyReminderFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref SurveyReminderLogGroup
+      FilterName: cf-AuthFailures
+      FilterPattern: '{ $.event = "security.auth_failure" }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: AuthFailures
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityDatabaseFailuresSurveyReminderFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref SurveyReminderLogGroup
+      FilterName: cf-DatabaseFailures
+      FilterPattern: '{ ($.event = "db.query_failed") || ($.event = "db.connection_failed") }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: DatabaseFailures
+          MetricValue: '1'
+          Dimensions: [{ Key: FunctionName, Value: $.service }]
+
+  ObservabilityAuditEventsSurveyReminderFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref SurveyReminderLogGroup
+      FilterName: cf-AuditEvents
+      FilterPattern: '{ $.logType = "audit" }'
+      MetricTransformations:
+        - MetricNamespace: CourseFeedback/Observability
+          MetricName: AuditEvents
+          MetricValue: '1'
+          Dimensions:
+            - { Key: FunctionName, Value: $.service }
+            - { Key: Action, Value: $.action }
+            - { Key: Result, Value: $.result }
+
+  ObservabilityServerErrorsAuthenticationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: ObservabilityServerErrorsAuthenticationFilter
+    Properties:
+      AlarmName: cf-AuthenticationLambda-server-errors
+      AlarmDescription: AuthenticationLambda returned 5xx, failed a direct invoke or SQS batch item, or threw.
+      Namespace: CourseFeedback/Observability
+      MetricName: ServerErrors
+      Dimensions: [{ Name: FunctionName, Value: AuthenticationLambda }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  ObservabilityDatabaseFailuresAuthenticationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: ObservabilityDatabaseFailuresAuthenticationFilter
+    Properties:
+      AlarmName: cf-AuthenticationLambda-database-failures
+      AlarmDescription: AuthenticationLambda could not connect to or query PostgreSQL.
+      Namespace: CourseFeedback/Observability
+      MetricName: DatabaseFailures
+      Dimensions: [{ Name: FunctionName, Value: AuthenticationLambda }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  ObservabilityAuthFailuresAuthenticationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: ObservabilityAuthFailuresAuthenticationFilter
+    Properties:
+      AlarmName: cf-AuthenticationLambda-auth-failures
+      AlarmDescription: 10 or more 401/403 answers from AuthenticationLambda in 5 minutes.
+      Namespace: CourseFeedback/Observability
+      MetricName: AuthFailures
+      Dimensions: [{ Name: FunctionName, Value: AuthenticationLambda }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 10
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  ObservabilityServerErrorsSurveyManagementAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: ObservabilityServerErrorsSurveyManagementFilter
+    Properties:
+      AlarmName: cf-SurveyManagementLambda-server-errors
+      AlarmDescription: SurveyManagementLambda returned 5xx, failed a direct invoke or SQS batch item, or threw.
+      Namespace: CourseFeedback/Observability
+      MetricName: ServerErrors
+      Dimensions: [{ Name: FunctionName, Value: SurveyManagementLambda }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  ObservabilityDatabaseFailuresSurveyManagementAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: ObservabilityDatabaseFailuresSurveyManagementFilter
+    Properties:
+      AlarmName: cf-SurveyManagementLambda-database-failures
+      AlarmDescription: SurveyManagementLambda could not connect to or query PostgreSQL.
+      Namespace: CourseFeedback/Observability
+      MetricName: DatabaseFailures
+      Dimensions: [{ Name: FunctionName, Value: SurveyManagementLambda }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  ObservabilityAuthFailuresSurveyManagementAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: ObservabilityAuthFailuresSurveyManagementFilter
+    Properties:
+      AlarmName: cf-SurveyManagementLambda-auth-failures
+      AlarmDescription: 10 or more 401/403 answers from SurveyManagementLambda in 5 minutes.
+      Namespace: CourseFeedback/Observability
+      MetricName: AuthFailures
+      Dimensions: [{ Name: FunctionName, Value: SurveyManagementLambda }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 10
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  ObservabilityServerErrorsAnonymousFeedbackAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: ObservabilityServerErrorsAnonymousFeedbackFilter
+    Properties:
+      AlarmName: cf-AnonymousFeedbackLambda-server-errors
+      AlarmDescription: AnonymousFeedbackLambda returned 5xx, failed a direct invoke or SQS batch item, or threw.
+      Namespace: CourseFeedback/Observability
+      MetricName: ServerErrors
+      Dimensions: [{ Name: FunctionName, Value: AnonymousFeedbackLambda }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  ObservabilityDatabaseFailuresAnonymousFeedbackAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: ObservabilityDatabaseFailuresAnonymousFeedbackFilter
+    Properties:
+      AlarmName: cf-AnonymousFeedbackLambda-database-failures
+      AlarmDescription: AnonymousFeedbackLambda could not connect to or query PostgreSQL.
+      Namespace: CourseFeedback/Observability
+      MetricName: DatabaseFailures
+      Dimensions: [{ Name: FunctionName, Value: AnonymousFeedbackLambda }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  ObservabilityAuthFailuresAnonymousFeedbackAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: ObservabilityAuthFailuresAnonymousFeedbackFilter
+    Properties:
+      AlarmName: cf-AnonymousFeedbackLambda-auth-failures
+      AlarmDescription: 10 or more 401/403 answers from AnonymousFeedbackLambda in 5 minutes.
+      Namespace: CourseFeedback/Observability
+      MetricName: AuthFailures
+      Dimensions: [{ Name: FunctionName, Value: AnonymousFeedbackLambda }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 10
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  ObservabilityServerErrorsAnalyticsReportingAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: ObservabilityServerErrorsAnalyticsReportingFilter
+    Properties:
+      AlarmName: cf-AnalyticsReportingLambda-server-errors
+      AlarmDescription: AnalyticsReportingLambda returned 5xx, failed a direct invoke or SQS batch item, or threw.
+      Namespace: CourseFeedback/Observability
+      MetricName: ServerErrors
+      Dimensions: [{ Name: FunctionName, Value: AnalyticsReportingLambda }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  ObservabilityDatabaseFailuresAnalyticsReportingAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: ObservabilityDatabaseFailuresAnalyticsReportingFilter
+    Properties:
+      AlarmName: cf-AnalyticsReportingLambda-database-failures
+      AlarmDescription: AnalyticsReportingLambda could not connect to or query PostgreSQL.
+      Namespace: CourseFeedback/Observability
+      MetricName: DatabaseFailures
+      Dimensions: [{ Name: FunctionName, Value: AnalyticsReportingLambda }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  ObservabilityAuthFailuresAnalyticsReportingAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: ObservabilityAuthFailuresAnalyticsReportingFilter
+    Properties:
+      AlarmName: cf-AnalyticsReportingLambda-auth-failures
+      AlarmDescription: 10 or more 401/403 answers from AnalyticsReportingLambda in 5 minutes.
+      Namespace: CourseFeedback/Observability
+      MetricName: AuthFailures
+      Dimensions: [{ Name: FunctionName, Value: AnalyticsReportingLambda }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 10
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  ObservabilityServerErrorsSurveyReminderAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: ObservabilityServerErrorsSurveyReminderFilter
+    Properties:
+      AlarmName: cf-SurveyReminderLambda-server-errors
+      AlarmDescription: SurveyReminderLambda returned 5xx, failed a direct invoke or SQS batch item, or threw.
+      Namespace: CourseFeedback/Observability
+      MetricName: ServerErrors
+      Dimensions: [{ Name: FunctionName, Value: SurveyReminderLambda }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+
+  ObservabilityDatabaseFailuresSurveyReminderAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: ObservabilityDatabaseFailuresSurveyReminderFilter
+    Properties:
+      AlarmName: cf-SurveyReminderLambda-database-failures
+      AlarmDescription: SurveyReminderLambda could not connect to or query PostgreSQL.
+      Namespace: CourseFeedback/Observability
+      MetricName: DatabaseFailures
+      Dimensions: [{ Name: FunctionName, Value: SurveyReminderLambda }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]

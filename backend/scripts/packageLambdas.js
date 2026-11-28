@@ -8,12 +8,13 @@
 //   backend/dist/lambda-package/       staged files  (SAM CodeUri)
 //   backend/dist/lambda-package.zip    same content  (Floci / manual upload)
 //
-// Handlers inside the package:
-//   AuthenticationLambda        authentication/lambda.handler
-//   SurveyManagementLambda      survey-management/lambda/surveyManagementLambda.handler
-//   AnonymousFeedbackLambda     anonymous-feedback/lambda.handler
-//   AnalyticsReportingLambda    analytics-reporting/lambda/handler.handler
-//   SurveyReminderLambda        survey-reminders/lambdaHandler.handler
+// Handlers inside the package (Logging & Monitoring: each one wraps the
+// module's original handler with shared/observability/withObservability.js):
+//   AuthenticationLambda        shared/observability/entrypoints/authentication.handler
+//   SurveyManagementLambda      shared/observability/entrypoints/surveyManagement.handler
+//   AnonymousFeedbackLambda     shared/observability/entrypoints/anonymousFeedback.handler
+//   AnalyticsReportingLambda    shared/observability/entrypoints/analyticsReporting.handler
+//   SurveyReminderLambda        shared/observability/entrypoints/surveyReminder.handler
 //
 // The script makes NO AWS call and deploys nothing. It copies an allowlist
 // of source folders (never .env, tests, scripts or local helpers), installs
@@ -55,11 +56,11 @@ const EXCLUDED_PATHS = new Set([
 ]);
 
 const HANDLERS = Object.freeze({
-  AuthenticationLambda: "authentication/lambda.handler",
-  SurveyManagementLambda: "survey-management/lambda/surveyManagementLambda.handler",
-  AnonymousFeedbackLambda: "anonymous-feedback/lambda.handler",
-  AnalyticsReportingLambda: "analytics-reporting/lambda/handler.handler",
-  SurveyReminderLambda: "survey-reminders/lambdaHandler.handler",
+  AuthenticationLambda: "shared/observability/entrypoints/authentication.handler",
+  SurveyManagementLambda: "shared/observability/entrypoints/surveyManagement.handler",
+  AnonymousFeedbackLambda: "shared/observability/entrypoints/anonymousFeedback.handler",
+  AnalyticsReportingLambda: "shared/observability/entrypoints/analyticsReporting.handler",
+  SurveyReminderLambda: "shared/observability/entrypoints/surveyReminder.handler",
 });
 
 const log = (message) => process.stdout.write(`[package] ${message}\n`);
@@ -209,6 +210,13 @@ function smokeTest(runtime = "host") {
       out.feedbackSubmit = (await require("./anonymous-feedback/lambda").handler(event("POST", "/api/feedback/submit"), ctx)).statusCode;
       out.analyticsHealth = (await require("./analytics-reporting/lambda/handler").handler(event("GET", "/api/health/analytics"), ctx)).statusCode;
       out.reminderLoaded = typeof require("./survey-reminders/lambdaHandler").handler === "function";
+      // Deployed entry points (observability wrappers around the handlers above).
+      const wrapped = (name) => require("./shared/observability/entrypoints/" + name).handler;
+      out.wrappedAuthHealth = (await wrapped("authentication")(event("GET", "/api/auth/health"), ctx)).statusCode;
+      out.wrappedSurveys = (await wrapped("surveyManagement")(event("GET", "/api/surveys"), ctx)).statusCode;
+      out.wrappedFeedbackSubmit = (await wrapped("anonymousFeedback")(event("POST", "/api/feedback/submit"), ctx)).statusCode;
+      out.wrappedAnalyticsHealth = (await wrapped("analyticsReporting")(event("GET", "/api/health/analytics"), ctx)).statusCode;
+      out.wrappedReminderLoaded = typeof wrapped("surveyReminder") === "function";
       process.stderr.write("SMOKE_RESULT " + JSON.stringify(out));
     })().catch((e) => { process.stderr.write("SMOKE_CRASH " + (e && e.stack)); process.exit(1); });
   `;
@@ -259,6 +267,11 @@ function smokeTest(runtime = "host") {
     feedbackSubmit: 401,
     analyticsHealth: 200,
     reminderLoaded: true,
+    wrappedAuthHealth: 200,
+    wrappedSurveys: 401,
+    wrappedFeedbackSubmit: 401,
+    wrappedAnalyticsHealth: 200,
+    wrappedReminderLoaded: true,
   };
 
   for (const [key, value] of Object.entries(expected)) {

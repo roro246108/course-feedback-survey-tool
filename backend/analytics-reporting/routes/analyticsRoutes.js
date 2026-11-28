@@ -1,6 +1,5 @@
 const express = require('express');
 const router = express.Router();
-const authenticateToken = require('../../shared/middleware/authenticateToken');
 
 
 // Session and user lookups go through the analytics_readonly connection and
@@ -23,6 +22,11 @@ const {
     getRatingDistribution,
     getResponseRates
 } = require('../controllers/analyticsController');
+const {
+    createReport,
+    downloadReport,
+    getSentimentSummary
+} = require('../controllers/reportController');
 
 router.use(authenticateToken, authorizeRole('Admin', 'Instructor'));
 
@@ -50,6 +54,9 @@ router.get('/rating-distribution', getRatingDistribution);
 // Response Rates
 router.get('/response-rates', getResponseRates);
 
-module.exports = router;
+// Sentiment summaries and CSV reports
+router.get('/sentiment-summary', getSentimentSummary);
+router.post('/reports', createReport);
+router.get('/reports/:reportId/download', downloadReport);
 
 module.exports = router;

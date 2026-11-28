@@ -40,7 +40,11 @@ services:
       FLOCI_INIT_HOOKS_TIMEOUT_SECONDS: "120"
       # Reject unsigned S3 requests so private report objects are reachable
       # only with credentials or a presigned URL (Floci default: allow all).
-      FLOCI_SERVICES_S3_ENFORCE_AUTH: "true"
+      # Default stays "true". Floci Dash cannot browse S3 while it is on; to
+      # browse buckets in the Dash temporarily, start Floci with
+      #   FLOCI_S3_ENFORCE_AUTH=false docker compose -f infrastructure/floci/docker-compose.yml up -d
+      # and run the same command without the variable afterwards.
+      FLOCI_SERVICES_S3_ENFORCE_AUTH: "${FLOCI_S3_ENFORCE_AUTH:-true}"
     volumes:
       - floci-data:/app/data
       - /var/run/docker.sock:/var/run/docker.sock

@@ -40,6 +40,14 @@ function StudentManagement() {
   const [selectedCourseIds, setSelectedCourseIds] = useState([]);
   const [selectedSemesterId, setSelectedSemesterId] = useState("");
 
+  // "Assign courses to instructor" section (independent of the list filter).
+  const [instructorOptions, setInstructorOptions] = useState([]);
+  const [instructorOptionsLoading, setInstructorOptionsLoading] = useState(true);
+  const [instructorOptionsError, setInstructorOptionsError] = useState("");
+  const [selectedInstructorId, setSelectedInstructorId] = useState("");
+  const [selectedInstructorCourseIds, setSelectedInstructorCourseIds] = useState([]);
+  const [selectedInstructorSemesterId, setSelectedInstructorSemesterId] = useState("");
+
   const [inviteForm, setInviteForm] = useState({
     fullName: "",
     role: "Student",
@@ -139,6 +147,30 @@ function StudentManagement() {
 
     return () => controller.abort();
   }, [apiFetch]);
+
+  const loadInstructorOptions = useCallback(async (signal) => {
+    setInstructorOptionsLoading(true);
+    setInstructorOptionsError("");
+
+    try {
+      const rows = await getInstructors(apiFetch, { signal });
+      if (!signal?.aborted) setInstructorOptions(rows);
+    } catch (requestError) {
+      if (!signal?.aborted) {
+        setInstructorOptionsError(
+          requestError.message || "Unable to load instructors."
+        );
+      }
+    } finally {
+      if (!signal?.aborted) setInstructorOptionsLoading(false);
+    }
+  }, [apiFetch]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadInstructorOptions(controller.signal);
+    return () => controller.abort();
+  }, [loadInstructorOptions]);
 
   const filteredStudents = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -274,11 +306,65 @@ function StudentManagement() {
     );
   }
 
+  function toggleInstructorCourse(courseId) {
+    const normalizedId = String(courseId);
+    setSelectedInstructorCourseIds((currentIds) =>
+      currentIds.includes(normalizedId)
+        ? currentIds.filter((id) => id !== normalizedId)
+        : [...currentIds, normalizedId]
+    );
+  }
+
+  async function handleInstructorCourseAssignment(event) {
+    event.preventDefault();
+
+    if (!selectedInstructorId) {
+      setError("Select an instructor.");
+      return;
+    }
+
+    if (selectedInstructorCourseIds.length === 0) {
+      setError("Select at least one course.");
+      return;
+    }
+
+    if (!selectedInstructorSemesterId) {
+      setError("Select a semester.");
+      return;
+    }
+
+    setSaving(true);
+    setNotice("");
+    setError("");
+
+    try {
+      const result = await assignInstructorCourses(
+        apiFetch,
+        Number(selectedInstructorId),
+        selectedInstructorCourseIds.map(Number),
+        Number(selectedInstructorSemesterId)
+      );
+
+      setNotice(result.message || "Instructor course assignment saved.");
+      setSelectedInstructorCourseIds([]);
+
+      // Refresh the dropdown data and, when instructors are listed, the list.
+      await loadInstructorOptions();
+      if (accountType === "Instructor") await loadData();
+    } catch (requestError) {
+      setError(
+        requestError.message || "Unable to assign the selected courses."
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function handleCourseAssignment(event) {
     event.preventDefault();
 
     if (!selectedAccountId) {
-      setError(`Select a ${accountTypeLower} account.`);
+      setError("Select a student account.");
       return;
     }
 
@@ -300,24 +386,16 @@ function StudentManagement() {
       const courseIds = selectedCourseIds.map(Number);
       const semesterId = Number(selectedSemesterId);
 
-      const result =
-        accountType === "Student"
-          ? await assignStudentCourses(
-              apiFetch,
-              Number(selectedAccountId),
-              courseIds,
-              semesterId
-            )
-          : await assignInstructorCourses(
-              apiFetch,
-              Number(selectedAccountId),
-              courseIds,
-              semesterId
-            );
+      const result = await assignStudentCourses(
+        apiFetch,
+        Number(selectedAccountId),
+        courseIds,
+        semesterId
+      );
 
       setNotice(result.message || "Course assignment saved.");
       setSelectedCourseIds([]);
-      await loadData();
+      if (accountType === "Student") await loadData();
     } catch (requestError) {
       setError(
         requestError.message || "Unable to assign the selected courses."
@@ -537,10 +615,10 @@ function StudentManagement() {
       <section className="rounded-2xl border border-[#E5E8E3] bg-white p-6 shadow-sm">
         <div className="mb-4">
           <h2 className="font-serif text-xl font-bold text-[#2B5748]">
-            Assign courses
+            Assign courses to student
           </h2>
           <p className="mt-1 text-sm text-[#647264]">
-            Assign one or more courses and a semester to a student or instructor.
+            Enroll a student in one or more courses for a semester.
           </p>
         </div>
 
@@ -549,7 +627,7 @@ function StudentManagement() {
           className="grid gap-4 lg:grid-cols-3"
         >
           <label className="text-sm font-medium text-[#526456]">
-            Account
+            Student
 
             <select
               required
@@ -557,26 +635,18 @@ function StudentManagement() {
               onChange={(event) =>
                 setSelectedAccountId(event.target.value)
               }
-              disabled={loading}
+              disabled={loading && students.length === 0}
               className="mt-1.5 w-full rounded-xl border border-[#D8DED3] bg-white px-3 py-2.5"
             >
-              <option value="">
-                Select a {accountTypeLower}
-              </option>
-              {(accountType === "Student" ? students : instructors).map(
-                (account) => {
-                  const accountId =
-                    accountType === "Student"
-                      ? account.student_id
-                      : account.instructor_id;
-
-                  return (
-                    <option key={accountId} value={String(accountId)}>
-                      {account.full_name} (ID: {accountId})
-                    </option>
-                  );
-                }
-              )}
+              <option value="">Select a student</option>
+              {students.map((student) => (
+                <option
+                  key={student.student_id}
+                  value={String(student.student_id)}
+                >
+                  {student.full_name} (ID: {student.student_id})
+                </option>
+              ))}
             </select>
           </label>
 
@@ -658,6 +728,144 @@ function StudentManagement() {
           <button
             type="submit"
             disabled={saving || coursesLoading || semestersLoading}
+            className="justify-self-start rounded-xl bg-[#2B5748] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
+          >
+            Assign courses
+          </button>
+        </form>
+      </section>
+
+      {/* Assign Courses to Instructor */}
+      <section className="rounded-2xl border border-[#E5E8E3] bg-white p-6 shadow-sm">
+        <div className="mb-4">
+          <h2 className="font-serif text-xl font-bold text-[#2B5748]">
+            Assign courses to instructor
+          </h2>
+          <p className="mt-1 text-sm text-[#647264]">
+            Assign one or more courses and a semester to an instructor.
+          </p>
+        </div>
+
+        <form
+          onSubmit={handleInstructorCourseAssignment}
+          className="grid gap-4 lg:grid-cols-3"
+        >
+          <label className="text-sm font-medium text-[#526456]">
+            Instructor
+
+            <select
+              required
+              value={selectedInstructorId}
+              onChange={(event) =>
+                setSelectedInstructorId(event.target.value)
+              }
+              disabled={instructorOptionsLoading}
+              className="mt-1.5 w-full rounded-xl border border-[#D8DED3] bg-white px-3 py-2.5"
+            >
+              <option value="">
+                {instructorOptionsLoading
+                  ? "Loading instructors..."
+                  : "Select an instructor"}
+              </option>
+              {instructorOptions.map((instructor) => (
+                <option
+                  key={instructor.instructor_id}
+                  value={String(instructor.instructor_id)}
+                >
+                  {instructor.full_name} (ID: {instructor.instructor_id})
+                </option>
+              ))}
+            </select>
+
+            {instructorOptionsError && (
+              <p className="mt-2 text-sm font-normal text-red-700">
+                {instructorOptionsError}
+              </p>
+            )}
+          </label>
+
+          <div className="text-sm font-medium text-[#526456]">
+            Courses
+
+            <div className="mt-1.5 max-h-44 overflow-y-auto rounded-xl border border-[#D8DED3] bg-white p-2">
+              {coursesLoading ? (
+                <p className="px-2 py-2 text-sm font-normal text-[#647264]">
+                  Loading courses...
+                </p>
+              ) : coursesError ? (
+                <p className="px-2 py-2 text-sm font-normal text-red-700">
+                  {coursesError}
+                </p>
+              ) : courses.length === 0 ? (
+                <p className="px-2 py-2 text-sm font-normal text-[#647264]">
+                  No courses available.
+                </p>
+              ) : (
+                courses.map((course) => {
+                  const courseId = String(course.course_id);
+                  return (
+                    <label
+                      key={course.course_id}
+                      className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 font-normal hover:bg-[#F4F6F1]"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedInstructorCourseIds.includes(courseId)}
+                        onChange={() => toggleInstructorCourse(courseId)}
+                        className="h-4 w-4 accent-[#2B5748]"
+                      />
+                      <span>
+                        {course.course_code} - {course.course_name}
+                      </span>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          <label className="text-sm font-medium text-[#526456]">
+            Semester
+
+            <select
+              required
+              value={selectedInstructorSemesterId}
+              onChange={(event) =>
+                setSelectedInstructorSemesterId(event.target.value)
+              }
+              disabled={semestersLoading}
+              className="mt-1.5 w-full rounded-xl border border-[#D8DED3] bg-white px-3 py-2.5"
+            >
+              <option value="">
+                {semestersLoading
+                  ? "Loading semesters..."
+                  : "Select a semester"}
+              </option>
+              {semesters.map((semester) => (
+                <option
+                  key={semester.semester_id}
+                  value={String(semester.semester_id)}
+                >
+                  {semester.semester_name} - {semester.academic_year}
+                </option>
+              ))}
+            </select>
+
+            {semestersError && (
+              <p className="mt-2 text-sm font-normal text-red-700">
+                {semestersError}
+              </p>
+            )}
+          </label>
+
+          <button
+            type="submit"
+            disabled={
+              saving ||
+              coursesLoading ||
+              semestersLoading ||
+              instructorOptionsLoading
+            }
             className="justify-self-start rounded-xl bg-[#2B5748] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
           >
             Assign courses
