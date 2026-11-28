@@ -16,11 +16,6 @@ export async function getRecentSubmissions(apiFetch) {
     `${API_BASE_URL}/feedback/dashboard/recent-submissions`
   );
 
-    } catch (error) {
-        console.error('Dashboard Stats API Error:', error);
-        throw error;
-    }
-};
   const result = await response.json();
 
   if (!response.ok) {

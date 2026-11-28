@@ -4,14 +4,11 @@ import { useAuth } from '../context/AuthContext'
 import {
   LayoutDashboard,
   ClipboardList,
-  BookOpen,
-
   GraduationCap,
   BarChart3,
   Users,
   LogOut,
-  ChevronDown,
-  ClipboardList
+  ChevronDown
 } from 'lucide-react'
 
 const navigation = [
@@ -113,9 +110,6 @@ function Sidebar({
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 space-y-2">
-        {navigation.map((item) => {
-
       <nav className="flex-1 space-y-2 overflow-y-auto">
         {items.map((item) => {
 
