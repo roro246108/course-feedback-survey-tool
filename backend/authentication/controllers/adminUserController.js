@@ -301,6 +301,34 @@ async function removeEnrollment(req, res) {
   }
 }
 
+async function removeInstructorCourseAssignment(req, res) {
+  try {
+    const instructorId = parseId(req.params.instructorId, "instructor");
+    const courseId = parseId(req.params.courseId, "course");
+    const semesterId = parseId(req.params.semesterId, "semester");
+
+    const removed = await adminUserModel.removeInstructorCourseAssignment(
+      instructorId,
+      courseId,
+      semesterId
+    );
+
+    if (!removed) {
+      return res.status(404).json({
+        success: false,
+        message: "Instructor course assignment not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Course assignment removed.",
+    });
+  } catch (error) {
+    return sendError(res, error);
+  }
+}
+
 module.exports = {
   getStudents,
   getInstructors,
@@ -310,4 +338,5 @@ module.exports = {
   addEnrollment,
   addInstructorCourseAssignment,
   removeEnrollment,
+  removeInstructorCourseAssignment,
 };

@@ -83,8 +83,10 @@ async function getSurveyForSubmission(client, surveyId) {
             closing_date,
             (
                 status = 'Published'
-                AND opening_date <= NOW()
-                AND closing_date > NOW()
+                AND opening_date::date <=
+                    (NOW() AT TIME ZONE 'Africa/Cairo')::date
+                AND (NOW() AT TIME ZONE 'Africa/Cairo') <
+                    (closing_date::date + 1)::timestamp
             ) AS is_open
         FROM surveys
         WHERE survey_id = $1

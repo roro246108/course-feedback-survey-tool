@@ -134,3 +134,16 @@ export async function removeStudentCourse(
   );
   return readResponse(response, "Unable to remove the course assignment.");
 }
+
+export async function removeInstructorCourse(
+  apiFetch,
+  instructorId,
+  courseId,
+  semesterId
+) {
+  const response = await apiFetch(
+    `${API_BASE_URL}/admin/instructors/${encodeURIComponent(instructorId)}/course-assignments/${encodeURIComponent(courseId)}/${encodeURIComponent(semesterId)}`,
+    { method: "DELETE" }
+  );
+  return readResponse(response, "Unable to remove the course assignment.");
+}

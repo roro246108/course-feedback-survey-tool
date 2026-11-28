@@ -471,6 +471,26 @@ async function removeStudentEnrollment(
   return result.rowCount === 1;
 }
 
+async function removeInstructorCourseAssignment(
+  instructorId,
+  courseId,
+  semesterId,
+  db = pool
+) {
+  const result = await db.query(`
+    DELETE FROM course_instructors ci
+    USING users u
+    WHERE ci.instructor_id = u.user_id
+      AND u.role = 'Instructor'
+      AND ci.instructor_id = $1
+      AND ci.course_id = $2
+      AND ci.semester_id = $3
+    RETURNING ci.course_instructor_id;
+  `, [instructorId, courseId, semesterId]);
+
+  return result.rowCount === 1;
+}
+
 module.exports = {
   getStudents,
   getInstructors,
@@ -482,4 +502,5 @@ module.exports = {
   addInstructorCourseAssignment,
   addInstructorCourseAssignments,
   removeStudentEnrollment,
+  removeInstructorCourseAssignment,
 };

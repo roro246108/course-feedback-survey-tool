@@ -1,4 +1,6 @@
 
+import { resolveSurveyManagementApiBase } from "../config/surveyManagementApi";
+
 
 const API_BASE_URL = `${(
   import.meta.env.VITE_API_URL || "http://localhost:5000"
@@ -46,7 +48,10 @@ export async function getDashboardStats(apiFetch) {
 // Admin Survey Management Dashboard
 // ==========================================
 
-const ADMIN_DASHBOARD_URL = `${API_BASE_URL}/dashboard`;
+// Uses API Gateway (SurveyManagementLambda) when
+// VITE_SURVEY_MANAGEMENT_API_URL is set; otherwise the existing Express URL.
+// The student feedback dashboard above is not affected.
+const ADMIN_DASHBOARD_URL = `${resolveSurveyManagementApiBase(API_BASE_URL)}/dashboard`;
 
 // Get admin dashboard statistics
 export async function getAdminDashboardStats(apiFetch, options = {}) {
@@ -65,6 +70,7 @@ export async function getAdminDashboardStats(apiFetch, options = {}) {
 
   return result.data;
 }
+
 
 // Get response trend
 export async function getResponseTrend(apiFetch, options = {}) {

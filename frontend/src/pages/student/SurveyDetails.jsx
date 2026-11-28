@@ -7,6 +7,7 @@ import {
 } from "../../services/availableSurveysService";
 import { submitFeedback } from "../../services/feedbackService";
 import { useAuth } from "../../context/AuthContext";
+import { isSurveyOpenOnCairoDate } from "../../utils/surveyDateUtils";
 
 import algorithmsImage from "../../assets/images/surveys/algorithms.jpg";
 import dataStructuresImage from "../../assets/images/surveys/data-structures.jpg";
@@ -188,26 +189,13 @@ function SurveyDetails() {
   // Check Survey Availability
   // --------------------------------------------------
 
-  const openingDate = survey?.opening_date
-    ? new Date(survey.opening_date)
-    : null;
-
-  const closingDate = survey?.closing_date
-    ? new Date(survey.closing_date)
-    : null;
-
-  const now = new Date();
-
   const isPublished = survey?.status === "Published";
-
   const isOpen =
     isPublished &&
-    openingDate &&
-    closingDate &&
-    !Number.isNaN(openingDate.getTime()) &&
-    !Number.isNaN(closingDate.getTime()) &&
-    openingDate <= now &&
-    closingDate > now;
+    isSurveyOpenOnCairoDate(
+      survey?.opening_date,
+      survey?.closing_date
+    );
 
   // --------------------------------------------------
   // Validate Required Questions

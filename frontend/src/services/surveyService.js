@@ -1,8 +1,12 @@
 
-const API_BASE_URL = (
+
+import { resolveSurveyManagementApiBase } from "../config/surveyManagementApi";
+
+// Uses API Gateway when configured; otherwise falls back to Express.
+const API_BASE_URL = resolveSurveyManagementApiBase(
   import.meta.env.VITE_API_BASE_URL ||
-  `${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api`
-).replace(/\/+$/, '');
+    `${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api`
+);
 
 const SURVEYS_URL = `${API_BASE_URL}/surveys`;
 
@@ -46,9 +50,11 @@ const request = async (path, options = {}, apiFetch) => {
   return result.data;
 };
 
-// GET all surveys
+// GET all surveys (no trailing slash: matches the API Gateway route exactly)
 export const getSurveys = (options = {}, apiFetch) =>
-  request('/', options, apiFetch);
+  request('', options, apiFetch);
+
+
 
 // GET survey by ID
 export const getSurveyById = (surveyId, options = {}, apiFetch) => {
