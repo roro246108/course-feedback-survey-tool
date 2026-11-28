@@ -8,12 +8,6 @@ const API_BASE_URL = resolveSurveyManagementApiBase(
     `${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api`
 );
 
-
-  import.meta.env.VITE_API_BASE_URL ||
-  `${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api`
-).replace(/\/+$/, '');
-
-
 const SURVEYS_URL = `${API_BASE_URL}/surveys`;
 
 const validateId = (id, label) => {
@@ -60,8 +54,6 @@ const request = async (path, options = {}, apiFetch) => {
 export const getSurveys = (options = {}, apiFetch) =>
   request('', options, apiFetch);
 
-export const getSurveys = (options = {}, apiFetch) =>
-  request('/', options, apiFetch);
 
 
 // GET survey by ID

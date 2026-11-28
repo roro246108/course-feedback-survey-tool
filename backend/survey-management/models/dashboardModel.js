@@ -17,11 +17,6 @@ const getDashboardStats = async (db = pool) => {
                       (closing_date::date + 1)::timestamp
             ) AS active_surveys,
 
-
-                  AND opening_date <= CURRENT_TIMESTAMP
-                  AND closing_date > CURRENT_TIMESTAMP
-            ) AS active_surveys,
-
             (SELECT COUNT(*) FROM feedback_submissions) AS total_responses,
             (SELECT COUNT(*) FROM courses) AS total_courses
     `);
