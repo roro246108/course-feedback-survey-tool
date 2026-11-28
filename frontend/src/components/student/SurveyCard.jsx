@@ -4,6 +4,9 @@ import { Link } from "react-router-dom";
 import algorithmsImage from "../../assets/images/surveys/algorithms.jpg";
 import dataStructuresImage from "../../assets/images/surveys/data-structures.jpg";
 import softwareEngineeringImage from "../../assets/images/surveys/software-engineering.jpg";
+import {
+  getCairoCalendarDayDifference,
+} from "../../utils/surveyDateUtils";
 
 function getCourseImage(courseName = "") {
   const name = courseName.toLowerCase();
@@ -16,22 +19,18 @@ function getCourseImage(courseName = "") {
 }
 
 function getDeadline(closingDate) {
-  const deadline = new Date(closingDate);
-
-  if (Number.isNaN(deadline.getTime())) {
+  const difference = getCairoCalendarDayDifference(closingDate);
+  if (difference === null) {
     return "Open survey";
   }
 
-  const difference = deadline.getTime() - Date.now();
+  if (difference < 0) return "Deadline passed";
+  if (difference === 0) return "Ends today";
 
-  if (difference <= 0) return "Deadline passed";
+  if (difference === 1) return "Ends tomorrow";
+  if (difference < 7) return `Ends in ${difference} days`;
 
-  const days = Math.ceil(difference / (1000 * 60 * 60 * 24));
-
-  if (days === 1) return "Ends tomorrow";
-  if (days < 7) return `Ends in ${days} days`;
-
-  const weeks = Math.ceil(days / 7);
+  const weeks = Math.ceil(difference / 7);
 
   return `Ends in ${weeks} week${weeks > 1 ? "s" : ""}`;
 }

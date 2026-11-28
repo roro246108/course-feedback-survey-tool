@@ -3,7 +3,9 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import {
   LayoutDashboard,
+  ClipboardList,
   BookOpen,
+
   GraduationCap,
   BarChart3,
   Users,
@@ -27,16 +29,6 @@ const navigation = [
       { name: 'Manage Surveys', path: '/admin/surveys' },
       { name: 'Manage Questions', path: '/admin/questions' }
     ]
-  },
-  {
-    name: 'Courses',
-    path: '/admin/courses',
-    icon: BookOpen
-  },
-  {
-    name: 'Instructors',
-    path: '/admin/instructors',
-    icon: GraduationCap
   },
   {
     name: 'Reports',
@@ -120,8 +112,13 @@ function Sidebar({
         </div>
       </div>
 
+      {/* Navigation */}
+      <nav className="flex-1 space-y-2">
+        {navigation.map((item) => {
+
       <nav className="flex-1 space-y-2 overflow-y-auto">
         {items.map((item) => {
+
           const Icon = item.icon
           const isExpanded = expandedItems.has(item.name)
           const hasActiveChild = item.children?.some(

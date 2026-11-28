@@ -36,5 +36,10 @@ router.delete(
   csrfProtection,
   adminUserController.removeEnrollment
 );
+router.delete(
+  "/instructors/:instructorId/course-assignments/:courseId/:semesterId",
+  csrfProtection,
+  adminUserController.removeInstructorCourseAssignment
+);
 
 module.exports = router;
